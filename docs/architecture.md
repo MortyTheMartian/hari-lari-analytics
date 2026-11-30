@@ -3,7 +3,8 @@
 Status: the modules below are the code, as of phase A (platform plan, task t7, 27 Nov 2026).
 Phases B to G still build the stored warehouse, the daily tick, audiences and the rest; the
 design of phase B (storage, manifest, tick, due rule, failure policy, ledger) was agreed on
-27 Nov 2026 (t10, D26 to D31). The
+27 Nov 2026 (t10, D26 to D31), the design of phase C (audiences, channels, sinks) on
+30 Nov 2026 (t20, D32 to D34). The
 reporting framework (models, semantic layer, compiler, transforms, components, visuals, reports)
 is designed in [components.md](components.md); the decisions are in [decisions.md](decisions.md).
 
@@ -416,15 +417,196 @@ sends only to the targets that did not get the report.
 
 ## Delivery
 
-From phase C (t20, t21) a report names audiences (owners, managers, admin) in its `deliver`; each
-audience in `project.yml` is a list of channel endpoints (a Telegram chat secret, a Drive
-folder). `orchestration` turns a report's outputs into `distribution`'s channel-neutral message
-(text, one image, documents, links), and `distribution` sends it to each endpoint. Ops alerts
-go only to the admin audience, through `orchestration`, one message per alert key and tick
-(t22). The one exception is the plain notice that a report is late, which goes to the
-report's own audiences (D30). Until phase C the named Telegram targets of D14 apply.
+Status: the design of phase C, agreed by the owner on 30 Nov 2026 (plan task t20, D32 to D34)
+and built in t21 (the channels) and t22 (the alerts). Until t21 is released, the named Telegram
+targets of D14 and `deliver: { telegram, drive }` apply.
 
-Cloud Storage is the archive; Drive is a publishing sink only.
+A report says who reads it; `project.yml` says how each reader is reached; `distribution` does
+the reaching. A new chat, a new audience or, later, email is config plus at most one channel
+module, and never touches the report engine. Cloud Storage stays the archive; Drive is a
+publishing sink only.
+
+| Term | What it is | Where it is defined |
+| --- | --- | --- |
+| Endpoint | one named address of one kind: a Telegram chat, a Drive folder | `project.yml` `endpoints` |
+| Channel | a kind of endpoint that receives messages: Telegram, later email (t23) | `distribution` |
+| Sink | a kind of endpoint that receives files and returns a link: Drive | `distribution` |
+| Audience | a named group of readers, as a list of endpoints | `project.yml` `audiences` |
+| Message | what a channel sends: text, at most one image, documents, links | `distribution` |
+
+### Endpoints and audiences in `project.yml`
+
+`telegram_targets` is replaced by two keys:
+
+```yaml
+# Where reports and alerts go. An endpoint is one chat or one folder; its address (a chat id, a
+# folder id) is never written here. It is read from the environment variable named after the
+# secret, upper case with `_` for `-` (`telegram-chat-id` is TELEGRAM_CHAT_ID).
+endpoints:
+  group: { telegram: telegram-chat-id }        # the owners' and managers' group
+  admin: { telegram: telegram-admin-chat-id }
+  drive: { drive: drive-folder-id }            # the week folders, shared with the owners' Google accounts
+
+# Who reads. A report delivers to audiences, never to endpoints. `admin` is required and needs a
+# message endpoint: alerts and notices go there.
+audiences:
+  owners: [group, drive]
+  managers: [group]
+  admin: [admin]
+```
+
+- **An endpoint** names exactly one kind (`telegram`, `drive`, later `email`) and the secret
+  that holds its address, by D14's naming rule. The Drive folder keeps today's
+  `DRIVE_FOLDER_ID`, a plain environment variable of the job (locally in `.env`): a folder id
+  is not a secret, because the folder opens only for the Google accounts it is shared with, so
+  no new Secret Manager secret is billed.
+- **Credentials belong to the kind**, not the endpoint: one bot token for every Telegram
+  endpoint, one Google OAuth client and refresh token for Drive, as today.
+- **An audience** lists endpoints, at most one of them a sink, so a link in a text has one
+  meaning. An endpoint may be in several audiences.
+- **The names `group` and `admin` stay**: they are the Telegram targets of today, so the ledger
+  records written before phase C still say which chats got a report, and a re-run after the
+  cut-over does not send to a chat twice.
+- The loader stays strict: `telegram_targets` is refused with a hint to `endpoints` and
+  `audiences`. `deploy/setup.sh` builds the job's `--set-secrets` from the Telegram endpoints,
+  as it does from `telegram_targets` today. A new chat is still no code: a secret
+  (`deploy/setup.sh telegram-chat`), one endpoint line, an audience entry and a release.
+
+### A report's `deliver`
+
+The weekly report in the new form (only the keys that change; pages and the rest stay):
+
+```yaml
+outputs:
+  pdf: true
+  png: [cover]
+  text: [weekly_caption]                 # was `telegram:`
+  xlsx: [lines_export]
+text_blocks:
+  weekly_caption:
+    - text: "Hari Lari weekly sales report\nWeek {{ anchor_week }} · {{ anchor | days_ending(7) }}"
+    - component: week_kpis
+    - text: "Change vs previous week ({{ anchor | days_ending(7, before=7) }})"
+    - component: last_sale
+    - text: "PDF and Excel lines: {{ files_url }}"   # was {{ drive_url }}
+deliver:
+  to:
+    - audience: owners
+      image: cover
+      documents: [pdf]
+      text: weekly_caption
+      publish: { name: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
+```
+
+Today's form, for comparison:
+
+```yaml
+deliver:
+  drive: { folder: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
+  telegram:
+    - { to: group, photo: cover, document: pdf, text: weekly_caption }
+```
+
+The group gets the same cover, caption and PDF as today, and Drive the same folder and files.
+
+The stock alert, once t19 schedules it (the audience is the one the owner names in t19):
+
+```yaml
+schedule: { cron: "0 4 * * *" }
+outputs: { pdf: true, png: [stock], text: [stock_text] }
+deliver:
+  when: [{ rows: stock_alert }]
+  to:
+    - { audience: managers, image: stock, text: stock_text }
+```
+
+- **`deliver.when`** keeps today's meaning: without it a report is always delivered; with it,
+  only when one of its conditions holds, else the report is `quiet` and nothing is sent.
+- **`deliver.to`** is a list of messages. Each entry names an `audience` (one name or a list;
+  the endpoints of all of them, each once) and what to send: `text` (a block of `outputs.text`),
+  `image` (a page of `outputs.png`), `documents` (outputs: `pdf`, `xlsx`); at least one of them.
+- **`publish`** says what the sinks of the entry's audiences publish: `name` is a template with
+  the variables of a text line, `files` are outputs (`pdf`, `xlsx`, `json`). An entry with
+  `publish` whose audiences have no sink is refused, so files are never silently not published.
+- **`{{ files_url }}`** in a text is the link the audience's sink returned. A line that uses it
+  is left out when the audience has no sink or the upload failed, which is today's rule for a
+  failed upload.
+- **One message per chat and report.** Two entries that reach the same message endpoint (for
+  example `owners` and `managers` in separate entries, both holding `group`) are refused with
+  the endpoint named: which of the two should go would be a guess. One entry with
+  `audience: [owners, managers]` sends the group one message.
+- **No channel names in a report.** `deliver.telegram`, `deliver.drive`, `outputs.telegram` and
+  `{{ drive_url }}` are refused with a hint to their new form. The text files a build writes
+  keep their names (`weekly_caption.txt`).
+- The report checks move with it: every audience exists, `image` is a page of `outputs.png`,
+  `documents` and `publish.files` are outputs, `text` is a block of `outputs.text`, and a text
+  block fits the strictest message that sends it (below).
+
+### The message, channels and sinks
+
+`distribution` imports only `core`, and knows nothing about reports:
+
+```python
+@dataclass(frozen=True)
+class Message:
+    text: str = ""                       # plain text; may hold link placeholders
+    image: Path | None = None            # at most one
+    documents: tuple[Path, ...] = ()
+    links: Mapping[str, str] = {}        # placeholder -> URL, from the sinks
+
+class Channel(Protocol):                 # receives messages: Telegram, later email
+    def send(self, address: str, message: Message) -> list[str]: ...  # the provider's message ids
+
+class Sink(Protocol):                    # receives files, returns a link: Drive
+    def publish(self, address: str, name: str, files: Sequence[Path]) -> str: ...
+```
+
+- **`distribution`** resolves an audience to its endpoints, reads each address from its
+  variable, fills the placeholders of a text from `links` and leaves out a line whose link is
+  missing. `orchestration` turns a report's outputs into messages.
+- **Telegram** sends a message as today: the image with the text as its caption, then each
+  document; without an image, the first document with the caption, then the others; text alone
+  as a message. Text with an image or a document may have 1,024 characters (a caption), text
+  alone 4,096. The report check measures a block against the message that sends it, with
+  `{{ files_url }}` counting as 100 characters, as today; Telegram is the strictest channel, so
+  email (t23) changes nothing there.
+- **Drive** `publish(folder id, name, files)` is today's `upload_week`: a folder `name` inside
+  the endpoint's folder, files replaced by name, and the link to that folder.
+
+### The order of a delivery
+
+For a report whose `when` holds, `orchestration`:
+
+1. resolves the audiences of every entry to endpoints;
+2. publishes to every sink of those audiences first, once per sink and name. A failed upload
+   is a warning and an admin notice, and the messages go without the link, as today. A re-run
+   publishes again (it replaces files by name), so the link is there for the chats still due;
+3. sends every message endpoint its entry's message, with the links of its audience's sink,
+   and skips the endpoints the ledger shows got the report in an earlier run;
+4. records every endpoint as a delivery of the report's ledger record.
+
+Every message endpoint is tried even when one fails. A report with a failed message endpoint
+ends `failed` and alerts the admin; the re-run sends only to the endpoints that missed it.
+Today the deliver step stops at the first failed chat.
+
+`--to <audience>` (today `--to <target>`) sends every message to that audience's message
+endpoints instead, and is not recorded as sent. The sinks of the report's own audiences still
+publish, so the preview shows the real link. `--to admin` keeps working as the runbook says.
+
+### Alerts and notices
+
+Ops alerts, the token reminder and the other admin notices are text-only messages to the
+`admin` audience, sent by `orchestration` through the same channels and never to a sink. The
+one alerts module with its keys and de-duplication per tick is t22. The late notice of D30 is a
+text-only message to the message endpoints of the report's own audiences that did not get the
+report.
+
+### The ledger
+
+`Delivery` gains `audience`. `target` is the endpoint name for channels and sinks alike (today
+Drive has none), and `channel` the endpoint's kind (`telegram`, `drive`, later `email`).
+"Already delivered" stays per endpoint name, so the records of today (`group`, `admin`) keep
+counting.
 
 ## Frontend
 
