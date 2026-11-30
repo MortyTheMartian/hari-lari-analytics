@@ -12,8 +12,8 @@ bundle the builder writes against it. A frontend (phase 12) reads this file and 
   rendered title and hint, visual with options, position, filters and `results` (the distinct
   results of its facets, each as columns and rows of display cells) and `facets`, which point
   at the results, and its own `insights` (at most 2) with an `insights_status`;
-- the page's `insights`, and `texts`, the Telegram text blocks (the Drive link is still the
-  placeholder `{{ drive_url }}`).
+- the page's `insights`, and `texts`, the text blocks (the link of the sink is still the
+  placeholder `{{ files_url }}`).
 
 A cell is `{value, text, ...}`: the raw value to draw with and the string to show. A renderer
 shows `text`, colours by `tone` unless `small`, and never formats a number itself. Nothing in the

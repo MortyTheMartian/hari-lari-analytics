@@ -103,3 +103,19 @@ modules = [
     "hari_lari_analytics.sources",
     "hari_lari_analytics.distribution",
 ]
+
+# docs/architecture.md, "Delivery": orchestration reaches Telegram and Drive through the router
+# and the Channel and Sink protocols. Only the composition root, which builds the real modules
+# from secrets, names them.
+[[tool.importlinter.contracts]]
+name = "Orchestration reaches channels and sinks through the router"
+type = "forbidden"
+source_modules = ["hari_lari_analytics.orchestration"]
+forbidden_modules = [
+    "hari_lari_analytics.distribution.telegram",
+    "hari_lari_analytics.distribution.drive",
+]
+ignore_imports = [
+    "hari_lari_analytics.orchestration.report_cli -> hari_lari_analytics.distribution.telegram",
+    "hari_lari_analytics.orchestration.report_cli -> hari_lari_analytics.distribution.drive",
+]

@@ -4,7 +4,7 @@ title: Sales report
 description: >-
   The weekly sales report: the cover with the full history and
   the three periods, then per period (14 days, 6 weeks, 3 months) the overview, the categories
-  and the items, hours and payments. Sent to the group every Monday at 04:00 for the week that
+  and the items, hours and payments. Sent to the owners every Monday at 04:00 for the week that
   ended on Sunday.
 kicker: Hari Lari Cafe
 footer: Hari Lari Cafe · Moka POS sales
@@ -12,7 +12,7 @@ schedule: { cron: "0 4 * * 1" }
 outputs:
   pdf: true
   png: [cover]
-  telegram: [weekly_caption]
+  text: [weekly_caption]
   xlsx: [lines_export]
 text_blocks:
   weekly_caption:
@@ -20,13 +20,16 @@ text_blocks:
     - component: week_kpis
     - text: "Change vs previous week ({{ anchor | days_ending(7, before=7) }})"
     - component: last_sale
-    - text: "PDF and Excel lines: {{ drive_url }}"
+    - text: "PDF and Excel lines: {{ files_url }}"
 # each chart with rules draws its sentences at its foot (docs/components.md, "Insights")
 insights: chart
 deliver:
-  drive: { folder: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
-  telegram:
-    - { to: group, photo: cover, document: pdf, text: weekly_caption }
+  to:
+    - audience: owners
+      image: cover
+      documents: [pdf]
+      text: weekly_caption
+      publish: { name: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
 pages:
   - id: cover
     title: Sales report

@@ -162,6 +162,91 @@
       "title": "Condition",
       "type": "object"
     },
+    "DeliverEntry": {
+      "additionalProperties": false,
+      "description": "One message to one or more audiences (docs/architecture.md, \"A report's `deliver`\").",
+      "properties": {
+        "audience": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "admin",
+                "managers",
+                "owners"
+              ],
+              "description": "an audience of project.yml"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "managers",
+                  "owners"
+                ],
+                "description": "an audience of project.yml"
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "an audience of project.yml, or a list of them"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "documents": {
+          "default": [],
+          "items": {
+            "enum": [
+              "pdf",
+              "xlsx"
+            ],
+            "type": "string"
+          },
+          "title": "Documents",
+          "type": "array"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "audience"
+      ],
+      "title": "DeliverEntry",
+      "type": "object"
+    },
     "DeliverSpec": {
       "additionalProperties": false,
       "properties": {
@@ -173,55 +258,16 @@
           "title": "When",
           "type": "array"
         },
-        "drive": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DriveSpec"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "telegram": {
+        "to": {
           "default": [],
           "items": {
-            "$ref": "#/$defs/TelegramDelivery"
+            "$ref": "#/$defs/DeliverEntry"
           },
-          "title": "Telegram",
+          "title": "To",
           "type": "array"
         }
       },
       "title": "DeliverSpec",
-      "type": "object"
-    },
-    "DriveSpec": {
-      "additionalProperties": false,
-      "properties": {
-        "folder": {
-          "title": "Folder",
-          "type": "string"
-        },
-        "files": {
-          "items": {
-            "enum": [
-              "pdf",
-              "xlsx",
-              "json"
-            ],
-            "type": "string"
-          },
-          "minItems": 1,
-          "title": "Files",
-          "type": "array"
-        }
-      },
-      "required": [
-        "folder",
-        "files"
-      ],
-      "title": "DriveSpec",
       "type": "object"
     },
     "FilterSpec": {
@@ -505,12 +551,12 @@
           "default": [],
           "title": "Png"
         },
-        "telegram": {
+        "text": {
           "default": [],
           "items": {
             "type": "string"
           },
-          "title": "Telegram",
+          "title": "Text",
           "type": "array"
         },
         "xlsx": {
@@ -610,6 +656,35 @@
         "slots"
       ],
       "title": "PageSpec",
+      "type": "object"
+    },
+    "PublishSpec": {
+      "additionalProperties": false,
+      "description": "What the sinks (Drive) of an entry's audiences publish: a place called `name` (a\ntemplate, like a text line) holding the files; its link is `{{ files_url }}`.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "enum": [
+              "pdf",
+              "xlsx",
+              "json"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Files",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "files"
+      ],
+      "title": "PublishSpec",
       "type": "object"
     },
     "RepeatSpec": {
@@ -825,67 +900,9 @@
       "title": "SlotSpec",
       "type": "object"
     },
-    "TelegramDelivery": {
-      "additionalProperties": false,
-      "properties": {
-        "to": {
-          "type": "string",
-          "enum": [
-            "admin",
-            "group"
-          ],
-          "description": "a target of telegram_targets in project.yml"
-        },
-        "photo": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Photo"
-        },
-        "document": {
-          "anyOf": [
-            {
-              "enum": [
-                "pdf",
-                "xlsx"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Document"
-        },
-        "text": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Text"
-        }
-      },
-      "required": [
-        "to"
-      ],
-      "title": "TelegramDelivery",
-      "type": "object"
-    },
     "TextLine": {
       "additionalProperties": false,
-      "description": "A template line; `drive_url` stays in it until the deliver step.",
+      "description": "A template line; `files_url` stays in it until the deliver step.",
       "properties": {
         "text": {
           "title": "Text",
@@ -1139,7 +1156,7 @@
       "default": {
         "pdf": false,
         "png": [],
-        "telegram": [],
+        "text": [],
         "xlsx": []
       }
     },
@@ -1168,8 +1185,7 @@
       "$ref": "#/$defs/DeliverSpec",
       "default": {
         "when": [],
-        "drive": null,
-        "telegram": []
+        "to": []
       }
     },
     "insights": {

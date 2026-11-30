@@ -1,4 +1,4 @@
-"""The outputs of a report: PDF, PNG pages, Telegram text, workbook and JSON bundle."""
+"""The outputs of a report: PDF, PNG pages, text, workbook and JSON bundle."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from hari_lari_analytics.presentation.outputs import pages
 from hari_lari_analytics.presentation.outputs.bundle import write_bundle
 from hari_lari_analytics.presentation.outputs.pdf import write_pdf
 from hari_lari_analytics.presentation.outputs.png import write_png
-from hari_lari_analytics.presentation.outputs.telegram import write_text
+from hari_lari_analytics.presentation.outputs.text import write_text
 from hari_lari_analytics.presentation.outputs.xlsx import write_workbook
 from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, Theme
 

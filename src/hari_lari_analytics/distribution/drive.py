@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -131,12 +132,22 @@ class DriveUploader:
             )
         return done["id"]
 
-    def upload_week(self, week_name: str, files: list[Path]) -> str:
+    def upload_week(self, week_name: str, files: Sequence[Path]) -> str:
         """Put the files into the folder `week_name`; returns the link to that folder."""
         week = self.ensure_folder(week_name)
         for path in files:
             self.upload(path, week)
         return folder_url(week)
+
+
+class DriveSink:
+    """The Drive sink: `publish` is `upload_week` of the endpoint's folder (its address)."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def publish(self, address: str, name: str, files: Sequence[Path]) -> str:
+        return DriveUploader(self.session, address).upload_week(name, list(files))
 
 
 def _multipart(metadata: dict, path: Path, mime: str) -> tuple[bytes, str]:

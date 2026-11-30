@@ -1,6 +1,6 @@
 """`hari-lari-pipeline`: the daily tick, and the entrypoint of the job's image.
 
-    hari-lari-pipeline tick [--date YYYY-MM-DD] [--only <report>] [--dry-run] [--to <target>]
+    hari-lari-pipeline tick [--date YYYY-MM-DD] [--only <report>] [--dry-run] [--to <audience>]
                             [--force] [--all-scheduled] [--scheduler]
     hari-lari-pipeline schedule [--json]    the scheduler job of the tick, as deploy/ reads it
 
@@ -86,7 +86,6 @@ def cmd_tick(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         force=args.force,
         to=args.to,
-        drive_folder_id=args.drive_folder_id,
         trigger="scheduler" if args.scheduler else "manual",
     )
     components = report_cli.load_components(args.components)

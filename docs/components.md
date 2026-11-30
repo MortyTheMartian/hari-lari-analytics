@@ -247,7 +247,8 @@ key fails with the file name and the key) and `project()` hands the settings to 
 | `min_n` | the default sample-size rule | the registry (`Registry.default_min_n`) |
 | `anchor` | the last day of a report when none is given: `yesterday` or `today` | `hari-lari-report` |
 | `reference_date` | the date on which the loader compiles components without data | `check_calendar()` in `components.py` |
-| `telegram_targets` | the Telegram chats a report may deliver to: a name per chat, mapped to the Secret Manager secret that holds its chat id (never the id itself); `admin` is required, because failure alerts go there; `project.py` validates the names and the secret names, and the report loader checks every `deliver` target against it | `deliver` of a report, `deploy/setup.sh` |
+| `endpoints` | where reports and alerts go: a name per Telegram chat or Drive folder, mapped to the Secret Manager secret that holds its address (never the address itself); the Drive folder id is the plain variable `DRIVE_FOLDER_ID` | `audiences`, `deploy/setup.sh` |
+| `audiences` | who reads: a name per group of readers, as a list of endpoints (at most one sink, Drive, whose link goes into the audience's texts); `admin` is required with a chat, because failure alerts go there; `project.py` validates the names, the endpoints and the secret names, and the report loader checks every `deliver.to` audience against it | `deliver` of a report |
 
 ISO week labels (`sale_iso_week`, "week 47" in a Drive folder name) and the ISO weekday
 (`weekday`, Monday = 1) stay ISO whatever the first weekday is. The Excel lines export keeps
@@ -1369,18 +1370,21 @@ schedule:
 outputs:
   pdf: true
   png: [cover]                       # page ids, or `all`
-  telegram: [weekly_caption]         # the text blocks to render, below
+  text: [weekly_caption]             # the text blocks to render, below
   xlsx: [lines_export]
 text_blocks:
   weekly_caption:                    # at most 1,024 characters under the cover photo
     - component: week_kpis           # net sales, orders and AOV against the prior week
     - insights: { top: 3 }
-    - text: "PDF and Excel lines: {{ drive_url }}"   # filled in by the deliver step
+    - text: "PDF and Excel lines: {{ files_url }}"   # the link of the audience's sink, filled in by the deliver step
 insights: chart                      # chart | none (default): each chart's sentences at its foot
 deliver:
-  drive: { folder: "{{ anchor }} (week {{ anchor_iso_week }})", files: [pdf, xlsx] }
-  telegram:
-    - { to: group, photo: cover, document: pdf, text: weekly_caption }
+  to:
+    - audience: owners
+      image: cover
+      documents: [pdf]
+      text: weekly_caption
+      publish: { name: "{{ anchor }} (week {{ anchor_iso_week }})", files: [pdf, xlsx] }
 pages:
   - id: cover
     title: Sales report
@@ -1497,9 +1501,8 @@ schedule:
   enabled: true                # optional; false keeps the report off the daily tick
 deliver:
   when: [{ insight: low_margin_items }]   # optional; any one condition sends
-  drive: { folder: "{{ anchor }} (week {{ anchor_iso_week }})", files: [pdf, xlsx] }
-  telegram:
-    - { to: managers, text: daily_flash }
+  to:
+    - { audience: managers, text: daily_flash }
 ```
 
 **Schedule.** One per report; a report without one runs only on demand. Since the daily tick
@@ -1511,35 +1514,44 @@ and the old `timezone` key. The anchor is the report's `anchor` parameter, by de
 of `project.yml` (yesterday), computed from the due date, so the weekly report due on Monday
 ends on Sunday.
 
-**Telegram.** Each entry names a target and what to send: `text` (a text block of
-`outputs.telegram`), optionally `photo` (a page of `outputs.png`, with the text as its caption)
-and `document` (`pdf` or `xlsx`). With a photo, the text is the caption, then the document
-follows, as `send_report` does today; with a document only, the text is its caption; without
-either, it is a message. The builder checks the text against the limit of its form (1,024
-characters for a caption, 4,096 for a message) and fails rather than let Telegram cut it.
-Several entries send to several chats, each with its own content.
+**Audiences and entries.** A report says who reads it, never how they are reached
+(docs/architecture.md, "Delivery"). `deliver.to` is a list of messages; each entry names an
+`audience` (one name, or a list: the endpoints of all, each once) and what to send: `text` (a
+block of `outputs.text`), `image` (a page of `outputs.png`, with the text as its caption) and
+`documents` (`pdf`, `xlsx`); at least one of them. Telegram sends the image with the text as its
+caption, then each document; with documents only, the text is the first one's caption; without
+either, it is a message. The builder checks the text against the strictest message that sends it
+(1,024 characters for a caption, 4,096 for a message) and fails rather than let Telegram cut it.
+Several entries send to several audiences, each with its own content; two entries that reach the
+same chat are refused (list both audiences in one entry).
 
-**Targets.** A report names chats, never chat ids, because the YAML is public. `project.yml` maps
-each name to the Secret Manager secret that holds the id:
+**Endpoints and audiences.** A report names audiences, never chat ids, because the YAML is
+public. `project.yml` says which endpoints exist (each mapped to the Secret Manager secret that
+holds its address) and which audience lists which:
 
 ```yaml
-telegram_targets:
-  group: telegram-chat-id            # owners and managers
-  admin: telegram-admin-chat-id      # required: failure alerts and notices go here
-  # managers: telegram-chat-id-managers   (10.17)
-  # stock: telegram-chat-id-stock         (a stock alert group)
+endpoints:
+  group: { telegram: telegram-chat-id }          # the owners' and managers' group
+  admin: { telegram: telegram-admin-chat-id }    # failure alerts and notices go here
+  drive: { drive: drive-folder-id }              # the week folders
+audiences:
+  owners: [group, drive]
+  managers: [group]
+  admin: [admin]                                  # required
 ```
 
-The job reads each id from an environment variable named after its secret, upper case with `_`
-for `-` (`TELEGRAM_CHAT_ID`, `TELEGRAM_ADMIN_CHAT_ID`, the names used today), and `deploy/setup.sh`
-builds the job's `--set-secrets` from this list. A new chat is `deploy/setup.sh telegram-chat
-<name> <chat id>`, which creates the secret, plus one line here and a release. The loader refuses
-a delivery to a name that is not listed.
+The job reads each Telegram address from an environment variable named after its secret, upper
+case with `_` for `-` (`TELEGRAM_CHAT_ID`, `TELEGRAM_ADMIN_CHAT_ID`, the names used before), and
+the Drive folder from `DRIVE_FOLDER_ID`, a plain variable. A new chat is `deploy/setup.sh
+telegram-chat <name> <chat id>`, which creates the secret, plus one endpoint line, an audience
+entry and a release. The loader refuses an entry for an audience that is not listed.
 
-**Drive.** `drive` uploads the listed files into a subfolder of `DRIVE_FOLDER_ID` named by the
-template (`anchor`, `anchor_iso_week` and the report's parameters are available), and its link
-is `{{ drive_url }}` in the text blocks. As today, a failed upload does not stop the delivery:
-the text goes out without the lines that use `drive_url`, and the admin chat is told.
+**Publishing.** `publish` on an entry says what the sink (Drive) of its audiences publishes: a
+folder called `name` (a template: `anchor`, `anchor_iso_week` and the report's parameters are
+available) holding the `files` (`pdf`, `xlsx`, `json`); its link is `{{ files_url }}` in the text
+blocks. The sink publishes before any message goes out. As before, a failed upload does not stop
+the delivery: the text goes out without the lines that use `files_url`, and the admin chat is
+told. An entry with `publish` whose audiences have no sink is refused.
 
 **Conditions.** Without `when`, a report is always delivered. With `when`, it is delivered only
 if one of its conditions holds, which turns a report into an alert:
@@ -1553,7 +1565,7 @@ if one of its conditions holds, which turns a report into an alert:
 When no condition holds, the outputs are still built and stored, nothing is sent, no sent-marker
 is written, the log says which conditions were checked, and the run succeeds.
 
-**Already sent.** A real run to the report's own targets writes a `sent` record in the run
+**Already sent.** A real run to the report's own audiences writes a `sent` record in the run
 ledger (t15, docs/architecture.md, "The run ledger"); a run for which one exists sends nothing
 unless `--force` is given (plan 5.3). The old sent-marker, `sent/<report>/<anchor>.json`, is
 still written and read until phase B is confirmed, for a rollback. The stored outputs go to
@@ -1638,10 +1650,11 @@ per-job roles) and `iam.serviceAccountUser` on the scheduler's account.
 
 - **PDF**: A4 landscape, as today.
 - **PNG**: the chosen pages, at a resolution that reads well on a phone.
-- **Telegram text**: plain text from each text block in `outputs.telegram`. A caption under a
-  photo or document holds at most 1,024 characters and a message 4,096; the builder fails when
-  a block is too long for the form its delivery sends it in, rather than let Telegram cut it.
-  Values known only at delivery, such as the Drive link, are filled in by the deliver step.
+- **Text**: plain text from each text block in `outputs.text`. A caption under an image or
+  document holds at most 1,024 characters and a message 4,096 (Telegram, the strictest channel);
+  the builder fails when a block is too long for the form its delivery sends it in, rather than
+  let Telegram cut it. Values known only at delivery, such as the link of the sink, are filled
+  in by the deliver step.
 - **XLSX**: one formatted sheet per listed component (its result in the output convention), and
   the lines export without personal data and without the line note.
 - **JSON bundle**: always written, `bundle.json` with `format_version: 1`: the report (with the
@@ -1650,23 +1663,23 @@ per-job roles) and `iam.serviceAccountUser` on the scheduler's account.
 
 **As built (8.5).** `outputs/__init__.py` renders every page once and feeds the PDF and the PNGs
 from that one drawing (PNG at 150 dpi). A text block is a list of `text` lines (templates over
-the report's parameters, `anchor`, `anchor_iso_week` and `drive_url`), `component` references
+the report's parameters, `anchor`, `anchor_iso_week` and `files_url`), `component` references
 (the visual's text form, one or more lines per facet) and `insights: { top: N, pages: [...] }`
 (the best sentences across pages, ranked, one bullet each). The length is checked when the
 report runs: the limit is the strictest of the deliveries that send the block (1,024 for a
-caption under a photo or document, 4,096 for a message alone, 1,024 when no delivery names the
-block), and `{{ drive_url }}` counts as 100 characters while it stays in the text as a
-placeholder. `fill_drive_url` is what the deliver step calls; without a link it drops the lines
-that carry it, so no message shows a bare placeholder. A sheet is a component in `outputs.xlsx`
+caption under an image or document, 4,096 for a message alone, 1,024 when no delivery names the
+block), and `{{ files_url }}` counts as 100 characters while it stays in the text as a
+placeholder. The router fills it in (`distribution.message.fill_links`); without a link it drops
+the lines that carry it, so no message shows a bare placeholder. A sheet is a component in `outputs.xlsx`
 (by id or as a reference with `with`/`params`), runs under the report's filters, and the lines
 export is the component `lines_export`, whose source is the cleaned lines; it has no visual and
 cannot be placed on a page. Sheet names are made valid and unique (31 characters, none of
 `[]:*?/\`).
 
-The checks of `parse_report` also cover delivery: each `deliver.telegram` target must exist in
-`telegram_targets`, its photo be a page listed in `outputs.png`, its document an output of the
-report and its text a block of `outputs.telegram`; `deliver.drive.files` must be outputs, and
-`deliver.when` must name an existing insight rule, component or `checks: warn`. `schedule.cron`
+The checks of `parse_report` also cover delivery: each `deliver.to` audience must exist in
+`audiences` and reach a chat, its image be a page listed in `outputs.png`, its documents outputs
+of the report and its text a block of `outputs.text`; `publish.files` must be outputs and its
+audiences have a sink, and `deliver.when` must name an existing insight rule, component or `checks: warn`. `schedule.cron`
 is a five-field cron expression and `timezone` an IANA name (default: `project.yml`).
 
 ### The bundle (8.9)

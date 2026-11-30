@@ -1,11 +1,14 @@
 """Fakes of the outside world for the job tests: a Telegram transport and a Drive session that
-record what they are sent, and a Cloud Storage client."""
+record what they are sent, a fake channel and sink for the layer above them, and a Cloud Storage
+client."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
+from hari_lari_analytics.distribution.message import Message, SendError
 from hari_lari_analytics.distribution.telegram import TelegramClient
 
 TOKEN = "123456789:AAFakeTokenFakeTokenFakeTokenFake_12"
@@ -33,6 +36,44 @@ class Telegram:
 
     def text(self, chat: str, method: str) -> str:
         return next(b for m, c, b in self.calls if c == chat and m == method).decode("latin-1")
+
+
+class FakeChannel:
+    """A channel that records what it is sent: (address, message with its text filled)."""
+
+    def __init__(self, fail_for: set[str] | None = None) -> None:
+        self.sent: list[tuple[str, Message]] = []
+        self.fail_for = fail_for or set()
+
+    def send(self, address: str, message: Message) -> list[str]:
+        if address in self.fail_for:
+            raise SendError(RuntimeError(f"chat {address} not found"), [])
+        self.sent.append((address, message))
+        return [f"m{len(self.sent)}"]
+
+    def to(self, address: str) -> list[Message]:
+        return [m for a, m in self.sent if a == address]
+
+    def summary(self, address: str) -> list[tuple[str | None, list[str], str]]:
+        """Per message to the address: the image name, the document names and the text."""
+        return [
+            (m.image.name if m.image else None, [d.name for d in m.documents], m.text)
+            for m in self.to(address)
+        ]
+
+
+class FakeSink:
+    """A sink that records what it is asked to publish and answers with a link."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.published: list[tuple[str, str, list[str]]] = []  # address, name, file names
+        self.fail = fail
+
+    def publish(self, address: str, name: str, files: Sequence[Path]) -> str:
+        if self.fail:
+            raise RuntimeError("Drive is down")
+        self.published.append((address, name, [f.name for f in files]))
+        return f"https://files.example/{address}/{name.replace(' ', '_')}"
 
 
 class DriveSession:

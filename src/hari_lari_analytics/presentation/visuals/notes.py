@@ -1,5 +1,5 @@
 """Text visuals: `notes_card` (a list of rows as short notes) and `insights` (the sentences of
-the insight engine). Both have a plain-text form for the Telegram text."""
+the insight engine). Both have a plain-text form for the message text."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Display strings: every number, change, bucket and window a report shows is written here.
 
-The module does not import matplotlib, so the PDF visuals, the Telegram text and the JSON bundle
+The module does not import matplotlib, so the PDF visuals, the message text and the JSON bundle
 (plan 8.9) all write the same strings. The separators, the currency and the short forms come
 from `project.yml` (`project()`). A missing value is `–`, a comparison that is not valid `n/a`.
 

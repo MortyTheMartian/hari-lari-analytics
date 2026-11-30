@@ -22,7 +22,8 @@ from datetime import date, datetime
 from hari_lari_analytics.core.landing import LANDING, latest_landed, new_run_id
 from hari_lari_analytics.core.log import JsonLog
 from hari_lari_analytics.core.project import project
-from hari_lari_analytics.distribution.telegram import scrub, send_notice
+from hari_lari_analytics.distribution.message import Message
+from hari_lari_analytics.distribution.notices import scrub
 from hari_lari_analytics.orchestration.delivery import (
     Runner,
     RunSettings,
@@ -34,7 +35,12 @@ from hari_lari_analytics.orchestration.delivery import (
     run_report_job,
     warehouse_step,
 )
-from hari_lari_analytics.orchestration.ledger import Delivery, report_records, write_record
+from hari_lari_analytics.orchestration.ledger import (
+    Delivery,
+    delivered_targets,
+    report_records,
+    write_record,
+)
 from hari_lari_analytics.presentation.reports import Report, cron_matches, resolve_anchor
 from hari_lari_analytics.warehouse.build import up_to_date
 from hari_lari_analytics.warehouse.db import source_names
@@ -192,8 +198,8 @@ def _late_notice(
     services: Services,
     log: JsonLog,
 ) -> None:
-    """Tell the chats of a due report that is still not sent that it is late (D30), and the
-    admin how to send it. The messages are deliveries of the report's last record."""
+    """Tell the chats of a due report's audiences that did not get it that it is late (D30), and
+    the admin how to send it. The messages are deliveries of the report's last record."""
     store = data_store(settings)
     if already_sent(store, report.id, anchor):
         return
@@ -208,23 +214,31 @@ def _late_notice(
         "It follows later today."
     )
     deliveries = list(latest.deliveries) if latest else []
-    for target in dict.fromkeys(d.to for d in report.spec.deliver.telegram):
+    router = services.router
+    audiences = list(dict.fromkeys(a for entry in report.spec.deliver.to for a in entry.audiences))
+    got = delivered_targets(store, report.id, anchor)
+    for endpoint in router.settings.message_endpoints(audiences):
+        if endpoint in got:
+            continue
+        record = {
+            "channel": router.endpoint(endpoint).kind,
+            "kind": "late_notice",
+            "target": endpoint,
+            "audience": router.settings.audience_of(endpoint, audiences),
+        }
         try:
-            sent = services.telegram().send_message(services.chat_id(target), text)
-            ids = [sent["message_id"]] if isinstance(sent, dict) and "message_id" in sent else []
-            deliveries.append(Delivery(channel="telegram", kind="late_notice", target=target,
-                                       status="ok", message_ids=ids))  # fmt: skip
+            ids = router.send(endpoint, Message(text=text))
+            deliveries.append(Delivery(status="ok", message_ids=ids, **record))
         except Exception as error:  # noqa: BLE001
             message = f"{type(error).__name__}: {scrub(str(error))}"[:900]
-            deliveries.append(Delivery(channel="telegram", kind="late_notice", target=target,
-                                       status="failed", error=message))  # fmt: skip
+            deliveries.append(Delivery(status="failed", error=message, **record))
     why = (latest.reason or latest.error or latest.status) if latest else "no record"
-    send_notice(
-        services.telegram(), services.chat_id("admin"),
+    router.notify(
+        "admin",
         f"⚠️ Hari Lari report {report.id} for {anchor} was not sent by the last tick ({why}). "
         f"Its chats were told it is late. Send it with:\n"
         f"hari-lari-pipeline tick --date {day} --only {report.id}",
-    )  # fmt: skip
+    )
     log.warning(f"report {report.id} for {anchor} is late; its chats were told", step="late")
     if latest is not None:
         try:

@@ -94,8 +94,8 @@ options are:
 | --- | --- |
 | `--report <id>` | The report to run (`weekly`, `stock_alert`, ...). |
 | `--scheduled` | Every report with a schedule, one after the other on one extraction (the release's dry run). |
-| `--dry-run` | Everything except sending: no Telegram message (also no alert), no Drive upload, no marker. Files go under `dry-run/` in the data root; the log shows what would be sent to whom. |
-| `--to admin` | A private run: every Telegram delivery goes to the admin chat. Not marked as sent, so it never blocks the real send. Still uploads to Drive. |
+| `--dry-run` | Everything except sending: no message (also no alert), no upload to a sink (Drive), no marker. Files go under `dry-run/` in the data root; the log shows what would be sent to whom. |
+| `--to admin` | A private run: every message goes to the chats of the `admin` audience (any audience of `project.yml` works). Not marked as sent, so it never blocks the real send. Still publishes to the Drive folder of the report's own audiences. |
 | `--anchor YYYY-MM-DD` | Last day of the report (default: yesterday in Bali). |
 | `--force` | Send even if this report was already sent for this anchor. |
 | `--warehouse <date\|path>` | Use an existing warehouse instead of extracting and building again: a run date (`warehouse/<date>/` in the data root), or the path or `gs://` URL of a `warehouse.duckdb`. |
@@ -194,7 +194,7 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
 | `Hari Lari tick, warehouse failed at step: warehouse` | The warehouse build failed: a required config file is missing from `gs://hari-lari-data/config/` (the message names it), or an error-level data check (`checks.yml`) failed and names the rows. The reports are skipped as above, with the same retry line. Fix the file or the data, then re-run the day. |
 | `Hari Lari report <id> failed at step: X` | Step X (`check`, `model`, `report`, `upload`, `deliver`) failed and that report ended with an error; the other due reports still ran. `model` opens the warehouse and runs the report's queries. Open the logs link, fix, re-run the day with `--only <id>`. Nothing reached the group unless X is after `deliver`. (A by-hand `hari-lari-report run` that extracts or builds the warehouse itself reports those steps under this name too.) |
 | `Hari Lari report <id> for <anchor> was not sent by the last tick (<reason>). Its chats were told it is late. Send it with: hari-lari-pipeline tick --date <day> --only <id>` | The 06:00 tick ended and the report is still not sent (D30). The report's own chats got "<title> up to <date> could not be sent this morning. It follows later today." Fix the cause in the reason, then run the command; there is no automatic catch-up on the next day. Only a scheduled tick sends this: not `--dry-run`, not `--to`, not a run by hand. |
-| `step drive failed ... without the Drive link` | The Drive upload failed. The group still got the cover and the PDF, just no link. Run `hari-lari-drive whoami`; if it says `invalid_grant`, redo the consent (see Drive below). |
+| `step publish failed ... without the link` | The upload to the sink (Drive) failed. The group still got the cover and the PDF, just no link. (Images before phase C name the step `drive`.) Run `hari-lari-drive whoami`; if it says `invalid_grant`, redo the consent (see Drive below). |
 | `step marker failed ... could not be written` | The report was sent and the ledger says so, so a re-run does not send it again; only an image from before the ledger (after a rollback) would. Create `sent/<report>/<anchor>.json` by hand before such a rollback. |
 | `the ledger record ... could not be written` | The step ran, but its record is missing. If it was a report that went out, a re-run would send it again unless its sent-marker exists (`sent/<report>/<anchor>.json`). |
 | `The Moka API token expires on ...` | See below. |

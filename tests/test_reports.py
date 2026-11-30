@@ -6,11 +6,13 @@ from __future__ import annotations
 import copy
 import json
 from datetime import date, datetime
+from importlib import resources
 from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
 
+from hari_lari_analytics.core.project import parse_project, use_project
 from hari_lari_analytics.presentation import reports
 from hari_lari_analytics.presentation.components import load_components
 from hari_lari_analytics.presentation.reports import (
@@ -59,6 +61,14 @@ def report(**changes):
 def refuse(match, **changes):
     with pytest.raises(ReportError, match=match):
         report(**changes)
+
+
+def project_with(endpoints=None, audiences=None):
+    """The packaged project.yml with more endpoints and audiences."""
+    raw = yaml.safe_load((resources.files("hari_lari_analytics.core") / "project.yml").read_text())
+    raw["endpoints"] |= endpoints or {}
+    raw["audiences"] |= audiences or {}
+    return parse_project(yaml.safe_dump(raw))
 
 
 # --- the loader -----------------------------------------------------------------------------------
@@ -423,7 +433,7 @@ def test_the_page_chips_show_the_repeats_value():
 
 def test_outputs_may_only_name_existing_pages_and_blocks():
     refuse(r"outputs.png: no page nope \(pages: overview\)", outputs={"png": ["nope"]})
-    refuse("outputs.telegram: no text block nope", outputs={"telegram": ["nope"]})
+    refuse("outputs.text: no text block nope", outputs={"text": ["nope"]})
     report(outputs={"png": "all", "pdf": True})
 
 
@@ -433,7 +443,7 @@ def test_a_text_line_may_only_use_known_names():
         text_blocks={"b": [{"text": "{{ nope }}"}]},
     )
     refuse("text_blocks.b: ", text_blocks={"b": [{"text": "{{ unclosed"}]})
-    report(text_blocks={"b": [{"text": "{{ anchor }} {{ period }} {{ drive_url }}"}]})
+    report(text_blocks={"b": [{"text": "{{ anchor }} {{ period }} {{ files_url }}"}]})
 
 
 def test_a_text_block_needs_a_visual_with_a_text_form():
@@ -451,44 +461,119 @@ def test_a_text_block_is_not_empty_and_has_a_snake_case_name():
     )
 
 
-def test_delivery_is_checked_against_the_outputs_and_the_targets():
+def test_delivery_is_checked_against_the_outputs_and_the_audiences():
     blocks = {
         "text_blocks": {"s": [{"text": "x"}]},
-        "outputs": {"telegram": ["s"], "png": ["overview"]},
+        "outputs": {"text": ["s"], "png": ["overview"]},
     }
-    ok = {"to": "group", "photo": "overview", "text": "s"}
-    report(**blocks, deliver={"telegram": [ok]})
+    ok = {"audience": "owners", "image": "overview", "text": "s"}
+    report(**blocks, deliver={"to": [ok]})
+    report(**blocks, deliver={"to": [{**ok, "audience": ["owners", "managers"]}]})
     refuse(
-        "no target 'nobody' in project.yml",
+        "no audience nobody in project.yml",
         **blocks,
-        deliver={"telegram": [{**ok, "to": "nobody"}]},
+        deliver={"to": [{**ok, "audience": "nobody"}]},
     )
     refuse(
-        "text: s is not listed in outputs.telegram",
-        deliver={"telegram": [{"to": "group", "text": "s"}]},
+        "text: s is not listed in outputs.text",
+        deliver={"to": [{"audience": "owners", "text": "s"}]},
     )
-    refuse("photo: no page nope", **blocks, deliver={"telegram": [{**ok, "photo": "nope"}]})
+    refuse("image: no page nope", **blocks, deliver={"to": [{**ok, "image": "nope"}]})
     refuse(
-        "photo: overview is not listed in outputs.png",
+        "image: overview is not listed in outputs.png",
         text_blocks=blocks["text_blocks"],
-        outputs={"telegram": ["s"]},
-        deliver={"telegram": [ok]},
+        outputs={"text": ["s"]},
+        deliver={"to": [ok]},
     )
     refuse(
-        "document: pdf is not an output",
+        "documents: pdf is not an output",
         **blocks,
-        deliver={"telegram": [{**ok, "document": "pdf"}]},
+        deliver={"to": [{**ok, "documents": ["pdf"]}]},
     )
-    refuse("send a photo, a document or a text", deliver={"telegram": [{"to": "group"}]})
+    refuse("send an image, documents or a text", deliver={"to": [{"audience": "owners"}]})
+    refuse(
+        "name each audience once", deliver={"to": [{"audience": ["admin", "admin"], "text": "s"}]}
+    )
 
 
-def test_drive_files_must_be_outputs_and_the_folder_a_known_template():
-    refuse("files: pdf is not an output", deliver={"drive": {"folder": "x", "files": ["pdf"]}})
-    refuse("folder: nope is not available", outputs={"pdf": True},
-           deliver={"drive": {"folder": "{{ nope }}", "files": ["pdf"]}})  # fmt: skip
+def test_two_messages_to_one_chat_are_refused_with_the_endpoint_named():
+    blocks = {"text_blocks": {"s": [{"text": "x"}]}, "outputs": {"text": ["s"]}}
+    refuse(
+        r"deliver.to.2: audience: the endpoint group also gets a message from deliver.to.1",
+        **blocks,
+        deliver={
+            "to": [{"audience": "owners", "text": "s"}, {"audience": "managers", "text": "s"}]
+        },
+    )
     report(
-        outputs={"pdf": True},
-        deliver={"drive": {"folder": "{{ anchor }} {{ period }}", "files": ["pdf", "json"]}},
+        **blocks,
+        deliver={"to": [{"audience": "owners", "text": "s"}, {"audience": "admin", "text": "s"}]},
+    )
+
+
+def test_publish_needs_a_sink_known_files_and_a_known_name_template():
+    refuse(
+        "publish.files: pdf is not an output",
+        deliver={
+            "to": [{"audience": "owners", "text": "s", "publish": {"name": "x", "files": ["pdf"]}}]
+        },
+        text_blocks={"s": [{"text": "x"}]},
+        outputs={"text": ["s"]},
+    )
+    base = {"text_blocks": {"s": [{"text": "x"}]}, "outputs": {"text": ["s"], "pdf": True}}
+    refuse(
+        "publish.name: nope is not available",
+        **base,
+        deliver={"to": [{"audience": "owners", "text": "s",
+                         "publish": {"name": "{{ nope }}", "files": ["pdf"]}}]},
+    )  # fmt: skip
+    refuse(
+        "publish: managers has no sink",
+        **base,
+        deliver={"to": [{"audience": "managers", "text": "s",
+                         "publish": {"name": "x", "files": ["pdf"]}}]},
+    )  # fmt: skip
+    publish = {"name": "{{ anchor }} {{ period }}", "files": ["pdf", "json"]}
+    report(**base, deliver={"to": [{"audience": "owners", "text": "s", "publish": publish}]})
+
+
+def test_an_audience_that_only_lists_a_sink_has_nobody_to_message():
+    with use_project(project_with(audiences={"files": ["drive"]})):
+        refuse(
+            "files has no endpoint that receives messages",
+            text_blocks={"s": [{"text": "x"}]},
+            outputs={"text": ["s"]},
+            deliver={"to": [{"audience": "files", "text": "s"}]},
+        )
+
+
+def test_an_entry_may_not_reach_two_sinks():
+    custom = project_with({"backup": {"drive": "backup-folder-id"}}, {"backup": ["backup"]})
+    with use_project(custom):
+        refuse(
+            r"owners, backup reach two sinks \(drive, backup\)",
+            text_blocks={"s": [{"text": "x"}]},
+            outputs={"text": ["s"]},
+            deliver={"to": [{"audience": ["owners", "backup"], "text": "s"}]},
+        )
+
+
+@pytest.mark.parametrize(
+    ("deliver", "message"),
+    [
+        ({"telegram": []}, "telegram: a report names audiences, not channels"),
+        ({"drive": {"folder": "x", "files": ["pdf"]}}, "drive: a report names audiences"),
+    ],
+)
+def test_the_old_channel_keys_are_refused_with_a_hint(deliver, message):
+    refuse(message, deliver=deliver)
+
+
+def test_the_old_outputs_key_and_link_variable_are_refused_with_a_hint():
+    refuse("telegram: a report names no channel.*`text`", outputs={"telegram": ["s"]})
+    refuse(
+        "text_blocks.b: drive_url is now files_url",
+        text_blocks={"b": [{"text": "{{ drive_url }}"}]},
     )
 
 
@@ -501,11 +586,11 @@ def test_delivery_conditions_name_one_thing_that_exists():
     report(deliver={"when": [{"checks": "warn"}, {"rows": "category_contributive_aov"}]})
 
 
-def test_the_telegram_limit_is_a_caption_with_a_photo_or_document():
-    caption = reports.TelegramDelivery(to="group", photo="overview")
-    message = reports.TelegramDelivery(to="group", text="s")
+def test_the_limit_is_a_caption_with_an_image_or_a_document():
+    caption = reports.DeliverEntry(audience="owners", image="overview")
+    message = reports.DeliverEntry(audience="owners", text="s")
     assert (caption.limit, message.limit) == (1024, 4096)
-    assert reports.TelegramDelivery(to="group", document="pdf", text="s").limit == 1024
+    assert reports.DeliverEntry(audience="owners", documents=["pdf"], text="s").limit == 1024
 
 
 # --- schedules ------------------------------------------------------------------------------------

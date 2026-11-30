@@ -9,7 +9,7 @@ A visual is `(area, result, options, ctx) -> None`, registered with `@visual("na
   landscape page, for the layout engine (plan 8.4).
 - `check(options, query, shape, registry)`: the component loader calls it, so an option that
   names a metric the query does not have fails when the component loads.
-- `text(result, options, ctx)`: the plain-text form for the Telegram text, where there is one.
+- `text(result, options, ctx)`: the plain-text form for the message text, where there is one.
 - `labels_facets`: the visual shows the facet's label itself (a KPI card's metric label);
   otherwise `draw_facets` writes it above the cell.
 

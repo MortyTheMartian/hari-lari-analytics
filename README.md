@@ -128,7 +128,7 @@ run as tests in `tests/test_authoring_examples.py`: a refund-rate metric with a 
 `hari-lari-report run --report weekly` runs the whole chain for one report (extract the Moka
 API, check the data, build the report, store the files, upload to Google Drive, send to
 Telegram); `--scheduled` runs every report with a `schedule` on one extraction. Useful options:
-`--dry-run` (sends nothing), `--to admin` (private run to the admin chat), `--anchor
+`--dry-run` (sends nothing), `--to admin` (private run to the admin audience's chat), `--anchor
 YYYY-MM-DD`, `--force`. In the cloud the daily tick runs them: `hari-lari-pipeline tick`
 extracts, builds the warehouse and runs every report due that day (the weekly one on Mondays),
 in the Cloud Run job `hari-lari-weekly`, started by the Cloud Scheduler job `hari-lari-tick` at

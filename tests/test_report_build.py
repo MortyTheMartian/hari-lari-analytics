@@ -25,10 +25,9 @@ from hari_lari_analytics.presentation.builder import (
 )
 from hari_lari_analytics.presentation.components import load_components
 from hari_lari_analytics.presentation.outputs import png_pages
-from hari_lari_analytics.presentation.outputs.telegram import fill_drive_url
 from hari_lari_analytics.presentation.outputs.xlsx import sheet_name
 from hari_lari_analytics.presentation.reports import (
-    DRIVE_PLACEHOLDER,
+    FILES_URL,
     expand,
     parse_report,
 )
@@ -106,11 +105,11 @@ def test_the_png_is_an_a4_landscape_page(built):
     assert width > 1500
 
 
-def test_the_telegram_text_keeps_the_drive_link_for_the_deliver_step(built):
+def test_the_text_keeps_the_link_placeholder_for_the_deliver_step(built):
     text = built.texts["summary"].read_text()
     assert text.startswith("Tracer report, week 2026-W42\n")
     assert "Net Sales: 213,000 IDR (n=4)" in text and "Orders: 4 (n=4)" in text
-    assert text.rstrip().endswith(f"PDF and Excel lines: {DRIVE_PLACEHOLDER}")
+    assert text.rstrip().endswith(f"PDF and Excel lines: {FILES_URL}")
     assert len(text) <= 1024
 
 
@@ -297,44 +296,36 @@ def test_a_slot_the_filter_does_not_reach_says_so_in_its_hint(ctx):
     assert "not filtered" not in table.hint  # this slot is filtered
 
 
-# --- the Telegram limits --------------------------------------------------------------------------
+# --- the message limits ---------------------------------------------------------------------------
 
 
 def test_a_text_over_the_caption_limit_fails_the_build(ctx):
     long = {"text": "x" * 1100}
     report = make(
         text_blocks={"summary": [long]},
-        outputs={"telegram": ["summary"], "png": ["overview"]},
+        outputs={"text": ["summary"], "png": ["overview"]},
         deliver={},
     )
     with pytest.raises(
-        BuildError, match=r"text block summary has 1100 characters; Telegram takes at most 1024"
+        BuildError, match=r"text block summary has 1100 characters; a message takes at most 1024"
     ):
         run_report(report, ctx)
 
 
-def test_the_drive_link_counts_for_a_hundred_characters():
+def test_the_link_counts_for_a_hundred_characters():
     report = make()
     limit = 1024
     filler = "x" * (limit - 100 - len(" "))
-    check_length(report, "summary", f"{filler} {DRIVE_PLACEHOLDER}")  # exactly at the limit
+    check_length(report, "summary", f"{filler} {FILES_URL}")  # exactly at the limit
     with pytest.raises(BuildError, match="1025 characters"):
-        check_length(report, "summary", f"{filler}x {DRIVE_PLACEHOLDER}")
+        check_length(report, "summary", f"{filler}x {FILES_URL}")
 
 
 def test_a_block_sent_alone_may_use_the_message_limit(ctx):
-    deliver = {"telegram": [{"to": "group", "text": "summary"}]}
+    deliver = {"to": [{"audience": "admin", "text": "summary"}]}
     long = {"text": "x" * 3000}
-    report = make(
-        text_blocks={"summary": [long]}, outputs={"telegram": ["summary"]}, deliver=deliver
-    )
+    report = make(text_blocks={"summary": [long]}, outputs={"text": ["summary"]}, deliver=deliver)
     assert run_report(report, ctx).texts["summary"] == "x" * 3000
-
-
-def test_filling_in_the_drive_link():
-    text = f"Net sales: 1\n\nPDF: {DRIVE_PLACEHOLDER}\nDone"
-    assert fill_drive_url(text, "https://drive/x") == "Net sales: 1\n\nPDF: https://drive/x\nDone"
-    assert fill_drive_url(text, None) == "Net sales: 1\n\nDone"  # no bare placeholder is sent
 
 
 # --- the overflow check, end to end ---------------------------------------------------------------

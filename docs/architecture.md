@@ -376,7 +376,7 @@ sends only to the targets that did not get the report.
   "started_at": "2026-11-30T04:02:31+08:00",
   "finished_at": "2026-11-30T04:03:12+08:00",
   "seconds": 41.3,
-  "seconds_by_phase": { "build": 30.2, "upload": 2.1, "drive": 4.0, "deliver": 5.0 },
+  "seconds_by_phase": { "build": 30.2, "upload": 2.1, "publish": 4.0, "deliver": 5.0 },
   "inputs": {
     "landing": { "moka": "2026-11-30" },
     "warehouse": "2026-11-30",
@@ -386,8 +386,8 @@ sends only to the targets that did not get the report.
   },
   "outputs": ["reports/weekly/2026-11-29/weekly.pdf", "reports/weekly/2026-11-29/bundle.json"],
   "deliveries": [
-    { "channel": "drive", "status": "ok", "folder": "2026-11-29 (week 48)", "url": "https://drive.google.com/..." },
-    { "channel": "telegram", "target": "group", "status": "ok", "message_ids": [812, 813] }
+    { "channel": "drive", "target": "drive", "audience": "owners", "status": "ok", "folder": "2026-11-29 (week 48)", "url": "https://drive.google.com/..." },
+    { "channel": "telegram", "target": "group", "audience": "owners", "status": "ok", "message_ids": ["812", "813"] }
   ],
   "warnings": ["data check: ..."],
   "error": null
@@ -417,9 +417,10 @@ sends only to the targets that did not get the report.
 
 ## Delivery
 
-Status: the design of phase C, agreed by the owner on 30 Nov 2026 (plan task t20, D32 to D34)
-and built in t21 (the channels) and t22 (the alerts). Until t21 is released, the named Telegram
-targets of D14 and `deliver: { telegram, drive }` apply.
+Status: the design of phase C, agreed by the owner on 30 Nov 2026 (plan task t20, D32 to D34).
+The channels are built (t21, below, "Built in t21"); the alerts module with its keys and
+de-duplication is t22. Until t21 is released, the live image still has the named Telegram
+targets of D14 and `deliver: { telegram, drive }`.
 
 A report says who reads it; `project.yml` says how each reader is reached; `distribution` does
 the reaching. A new chat, a new audience or, later, email is config plus at most one channel
@@ -607,6 +608,35 @@ report.
 Drive has none), and `channel` the endpoint's kind (`telegram`, `drive`, later `email`).
 "Already delivered" stays per endpoint name, so the records of today (`group`, `admin`) keep
 counting.
+
+### Built in t21
+
+- **`distribution`** (imports only `core`): `message.py` (`Message`, the `Channel` and `Sink`
+  protocols, `SendError`, which carries the ids of what went out before a failure),
+  `telegram.py` (the Bot API client and `TelegramChannel`), `drive.py` (the uploader and
+  `DriveSink`), `router.py` (`Router`: endpoint name to module, address and send; `notify` for
+  the admin audience; modules are built on first use, so a dry run needs no credential) and
+  `notices.py` (the alert text and the scrubbing of tokens). Message ids are text in the ledger;
+  records written before phase C hold numbers and still load.
+- **`core/project.py`** reads `endpoints` and `audiences` (`Endpoint`, `message_endpoints`,
+  `sink_endpoints`) and refuses `telegram_targets` with a hint. The endpoint kinds are the
+  tuples `MESSAGE_KINDS` and `SINK_KINDS`; a new kind (email, t23) is a name there and a module
+  in `distribution`.
+- **`presentation/reports.py`**: `deliver.to` (`DeliverEntry`, `PublishSpec`), `outputs.text`,
+  `{{ files_url }}`; the old keys are refused with a hint; the checks of the design are made at
+  load (audiences exist, one message per chat, at most one sink per entry, `publish` needs a
+  sink, the text fits the strictest message).
+- **`orchestration/delivery.py`** turns a report's outputs into messages (`message_of`),
+  publishes first (the ledger step is named `publish`, was `drive`), then sends every message
+  endpoint its message and tries every endpoint even when one fails. `--to` now takes an
+  audience (`--to admin` as before). The late notice of the tick goes to the message endpoints
+  of the report's audiences that did not get the report. The sent-marker keeps its format.
+- **`orchestration/report_cli.py`** is the one place that names Telegram and Drive: it builds the
+  router from the secrets. A contract of `lint-imports` keeps the rest of `orchestration` off
+  `distribution.telegram` and `distribution.drive`.
+- **Not part of t21:** the alerts module with its keys and de-duplication (t22); the stock
+  alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
+  and they are the same as before.
 
 ## Frontend
 
