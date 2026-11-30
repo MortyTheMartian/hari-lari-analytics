@@ -136,6 +136,24 @@ class Tick(_Strict):
         start = datetime.combine(now.date(), last) - timedelta(minutes=15)
         return now.replace(tzinfo=None) >= start
 
+    def slot(self, now: datetime) -> str:
+        """The tick a run that started at `now` (local) belongs to: the latest time it started
+        at most 15 minutes before (`04:00` for a start at 03:50 or 05:30), else the first."""
+        local = now.replace(tzinfo=None)
+        started = [
+            t
+            for t in self.times
+            if local >= datetime.combine(now.date(), time.fromisoformat(t)) - timedelta(minutes=15)
+        ]
+        return started[-1] if started else self.times[0]
+
+
+class AlertSettings(_Strict):
+    """The thresholds of the ops alerts (orchestration/alerts.py)."""
+
+    # a source whose newest record is more than this many days before the run date is stale
+    stale_after_days: int = Field(default=2, ge=1)
+
 
 # The kinds of endpoint (docs/architecture.md, "Delivery"): a channel receives messages, a sink
 # receives files and returns a link. A new kind is a new module in `distribution` and a name here.
@@ -198,6 +216,7 @@ class Project(_Strict):
     endpoints: dict[str, Endpoint]
     audiences: dict[str, list[str]]
     tick: Tick
+    alerts: AlertSettings = AlertSettings()
 
     @model_validator(mode="before")
     @classmethod

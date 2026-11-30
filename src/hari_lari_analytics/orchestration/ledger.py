@@ -113,6 +113,12 @@ def read_records(
     return sorted(found, key=lambda r: (r.run_date, r.run_id, _order(r.step), r.started_at))
 
 
+def run_dates(store: Store) -> set[date]:
+    """The run dates that have a record, from the keys alone."""
+    found = (KEY.match(key.removeprefix(f"{LEDGER}/")) for key in store.list(LEDGER))
+    return {date.fromisoformat(m[1]) for m in found if m}
+
+
 def _order(step: str) -> int:
     """The steps of one run in the order they run."""
     return 0 if step.startswith("extract-") else 1 if step == "warehouse" else 2

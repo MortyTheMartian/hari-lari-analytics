@@ -87,9 +87,9 @@ todos:
   llm: claude-sonnet-5-5-high
   status: completed
 - id: t22-ops-alerts
-  content: "[agent] One alerts module for every pipeline step (a source failed, a data check error, a token close to expiry, a source not updated for N days), sent to the admin audience, de-duplicated per key and tick (D30: the 04:00 alert names the 06:00 retry, the 06:00 one says it was the last try). Local check: a tick with a failing fake source run twice at the same tick time sends one alert; tests for each alert kind. Blocked by t21-channels."
+  content: "[agent] One alerts module for every pipeline step (a source failed, a data check error, a token close to expiry, a source not updated for N days), sent to the admin audience, de-duplicated per key and tick (D30: the 04:00 alert names the 06:00 retry, the 06:00 one says it was the last try). Local check: a tick with a failing fake source run twice at the same tick time sends one alert; tests for each alert kind. Blocked by t21-channels. Result 1 Dec 2026: built on branch design-c as orchestration/alerts.py (docs/architecture.md, 'Alerts and notices'): every admin message goes through Alerts.send with a key (extract-moka.failed, warehouse.failed for a missing config or a data check error, report-<id>.failed and its notices, extract-moka.token, extract-moka.stale, tick.missed, report-<id>.late) and a scope (the tick, e.g. 2026-11-30 04:00, or the day, or the week for the token, daily in its last week; a run by hand alerts every time), recorded in alerts/<key>.json; failed alerts of reports in a tick now name the retry too; new: a source whose newest record is more than alerts.stale_after_days (project.yml, 2) days old, and the days without a tick, with the reports due then and the command for each; tests/test_alerts.py has the failing source ticked twice at 04:00 (one alert) and again at 06:00 (the last try). Not released, with t21."
   llm: gpt-5.6-terra-medium
-  status: pending
+  status: completed
 - id: t23-email
   content: "[agent] Optional, only when an audience asks for it: an email channel through the Gmail API with the existing Drive OAuth client (add the gmail.send scope, one re-consent by the owner). Local check: a dry run renders the email; one real send to the owner's address. Blocked by t21-channels."
   llm: claude-sonnet-5-5-high
@@ -329,7 +329,7 @@ Approximate list prices; t18 replaces the estimate with the real bill, read afte
 - **The refactor grows without paying off:** every phase after A ends with one visible payoff; phase D measures whether a new source fits without touching the report engine.
 - **dbt adds more weight than it saves:** the spike (t26) is a go or no-go with measured build time, image size and CI time.
 - **Labour data is personal:** pseudonymous keys, no names in bundles, Excel or marts unless the owner decides, staff costs only in private config (t29).
-- **A source fails silently:** the ledger records every step, freshness alerts fire after N days without data (t22), and reports that need a failed source are not sent.
+- **A source fails silently:** the ledger records every step, a stale-source alert fires when the newest record is more than 2 days old, the next tick announces a day on which no tick ran (t22), and reports that need a failed source are not sent.
 - **Margins or profit read as exact:** labelled recipe margin and estimate, always with coverage (t32, t35).
 - **Business data leaks once public:** private config (t11), publish guard on every push (t41), history rewritten once and checked on all refs (t42).
 

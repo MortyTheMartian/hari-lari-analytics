@@ -110,6 +110,7 @@ Files in the data root:
 | `reports/<report>/<anchor>/` | The PDF, the PNG pages, the Excel workbook, the Telegram texts, `bundle.json` |
 | `runs/<run date>/<run id>-<step>.json` | The run ledger: one record per extraction, warehouse build and report, with its deliveries. A `sent` record (not a dry run, not `--to`) means "this report went out for this anchor" |
 | `reports/index.json` | Every report and anchor that has outputs, regenerated after each report run |
+| `alerts/<key>.json` | When each admin alert was last sent (its last scopes, the run, the text), so an alert goes once per tick, day or week. Delete the file to have that alert sent again |
 | `sent/<report>/<anchor>.json` | The sent-marker, still written next to the ledger until phase B is confirmed; also read as "already sent" |
 | `reports/<anchor>/`, `sent/<anchor>.json` | The same, written by the old weekly command before the cut-over (9.7); the weekly report also respects that old marker |
 | `dry-run/...` | The same layout, written by dry runs |
@@ -166,7 +167,8 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
   only if you want the group to get the report a second time.
 * **Cloud Run retried after a failure:** nothing was sent twice. A report counts as sent from
   its ledger record, written after the send; a failed run sends the admin alert and leaves no
-  `sent` record.
+  `sent` record. The retry does not repeat the alert either: an alert goes once per tick, and
+  the retry belongs to the same tick.
 * **The send failed but the files are fine:** they are in `reports/<report>/<anchor>/`. Run the
   command above. The landing of the day is reused, so it takes the report and the sending only:
   the admin-chat tick of 27 Nov took 154 s, 124 s of it sending.
@@ -188,6 +190,11 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
 
 ### What the admin chat tells you
 
+Each alert goes once per tick (a failure: once at 04:00, once more at 06:00 if it fails again,
+and never for Cloud Run's retry of a tick), once per day (a stale source, a missed tick, a late
+report) or once per week (the token). A run by hand alerts every time. The keys and the rules
+are in docs/architecture.md, "Alerts and notices".
+
 | Message | Meaning and action |
 | --- | --- |
 | `Hari Lari tick, source moka failed at step: extract` | The Moka extraction failed (API down, a 401 from the token, a failing sanity check). Every report that needs it is skipped and recorded as `skipped`; nothing reached any group. The message ends with "The 06:00 tick tries again." (sent by the 04:00 tick) or "This was the last tick today." (the 06:00 one, or a run by hand: "run the tick again to retry"). For a 401, see "Re-authorising the Moka token". |
@@ -197,7 +204,9 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
 | `step publish failed ... without the link` | The upload to the sink (Drive) failed. The group still got the cover and the PDF, just no link. (Images before phase C name the step `drive`.) Run `hari-lari-drive whoami`; if it says `invalid_grant`, redo the consent (see Drive below). |
 | `step marker failed ... could not be written` | The report was sent and the ledger says so, so a re-run does not send it again; only an image from before the ledger (after a rollback) would. Create `sent/<report>/<anchor>.json` by hand before such a rollback. |
 | `the ledger record ... could not be written` | The step ran, but its record is missing. If it was a report that went out, a re-run would send it again unless its sent-marker exists (`sent/<report>/<anchor>.json`). |
-| `The Moka API token expires on ...` | See below. |
+| `<source> has no record newer than <date> (<n> days before <today>); its newest landing is of <date>` | The newest sale in the newest landing is more than two days old (`alerts.stale_after_days` in `project.yml`). If the café was closed, nothing to do. If the extraction keeps failing, its own alerts say why. If Moka lands every day but without new sales, check the till's sync in the Moka back office. Sent once a day. |
+| `no tick ran on <days> (no ledger record, no landing)` | Cloud Scheduler did not start the job on those days, or the job never got as far as the extraction. Check `gcloud scheduler jobs describe hari-lari-tick --location asia-southeast2 --project hari-lari` (enabled, last attempt) and the executions of `hari-lari-weekly` in Cloud Run. The message lists each report due on those days that was not sent, with the command that sends it; run those (see "Re-running a day"). |
+| `The Moka API token expires on ...` | See below. Sent once a week, and every day in the token's last week. |
 
 ### The cut-over to the daily tick (plan t17, 27 Nov 2026)
 

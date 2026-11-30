@@ -26,7 +26,8 @@ audiences are resolved to endpoints there (docs/architecture.md, "Delivery").
 
 Layout under the data root (local or `gs://`): `landing/moka/<run date>/` (the extraction),
 `warehouse/<run date>/` (the models), `reports/<report>/<anchor>/` (the outputs),
-`runs/<run date>/` (the ledger) and `sent/<report>/<anchor>.json` (the marker).
+`runs/<run date>/` (the ledger), `sent/<report>/<anchor>.json` (the marker) and
+`alerts/<key>.json` (when each admin alert was last sent, `alerts.py`).
 """
 
 from __future__ import annotations
@@ -49,6 +50,13 @@ from hari_lari_analytics.core.store import Store
 from hari_lari_analytics.distribution.message import Message, SendError
 from hari_lari_analytics.distribution.notices import format_alert, logs_url, scrub
 from hari_lari_analytics.distribution.router import Router
+from hari_lari_analytics.orchestration.alerts import (
+    TOKEN_WARN_DAYS,
+    Alerts,
+    token_days_left,
+    token_expiry_notice,
+    token_scope,
+)
 from hari_lari_analytics.orchestration.ledger import (
     Delivery,
     Record,
@@ -78,8 +86,6 @@ from hari_lari_analytics.warehouse.build import (
 )
 from hari_lari_analytics.warehouse.checks import CheckReport
 
-TOKEN_WARN_DAYS = 45
-
 # The marker `hari-lari-weekly` wrote before the cut-over, so a week it sent is not sent again
 LEGACY_MARKERS = {"weekly": "sent/{anchor}.json"}
 
@@ -97,6 +103,8 @@ class RunSettings:
     token_warn_days: int = TOKEN_WARN_DAYS
     trigger: Literal["scheduler", "manual"] = "manual"  # the ledger's `trigger`
     run_id: str | None = None  # the run the steps belong to (a tick's); default: a new one
+    tick_time: str | None = None  # the scheduled tick of the run ("04:00"); None by hand
+    retry_note: str | None = None  # the line of a failure alert that says what retries it
 
 
 @dataclass
@@ -114,28 +122,6 @@ class StepFailed(Exception):
         self.step = step
 
 
-def token_expiry_notice(manifest: dict, now: datetime, warn_days: int = TOKEN_WARN_DAYS):
-    """A reminder text when the Moka token expires within `warn_days`, else None (5.6)."""
-    raw = manifest.get("source_info", {}).get("token_expires_at") or manifest.get(
-        "token_expires_at"
-    )  # the second: a manifest written before the landing zone (t12)
-    if not raw:
-        return None
-    expires = datetime.fromisoformat(raw)
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=project().tz)
-    days = (expires - now).total_seconds() / 86400
-    if days >= warn_days:
-        return None
-    when = f"{expires:%-d %b %Y}"
-    if days < 0:
-        return f"🔑 The Moka API token expired on {when}. Re-authorise it now (docs/runbook.md)."
-    return (
-        f"🔑 The Moka API token expires on {when} ({int(days)} days left). "
-        "Re-authorise it before then (docs/runbook.md, “Re-authorising the Moka token”)."
-    )
-
-
 def marker_key(report_id: str, anchor: date) -> str:
     return f"sent/{report_id}/{anchor:%Y-%m-%d}.json"
 
@@ -150,7 +136,8 @@ def marker_keys(report_id: str, anchor: date) -> list[str]:
 
 class Runner:
     """Runs the steps of one ledger record: timing, logging, the alert on failure, and the
-    record itself (`ledger.py`)."""
+    record itself (`ledger.py`). `ledger_step` names the record (`extract-moka`, `warehouse`,
+    `report-weekly`) and the keys of its alerts (`report-weekly.failed`)."""
 
     def __init__(
         self,
@@ -158,11 +145,11 @@ class Runner:
         services: Services,
         log: JsonLog,
         subject: str,
-        note: str | None = None,
+        ledger_step: str,
     ) -> None:
         self.settings, self.services, self.log = settings, services, log
         self.subject = subject  # "report weekly", as the alerts name it
-        self.note = note  # a line for the alert, such as when the next tick retries
+        self.ledger_step = ledger_step
         self.timings: dict[str, float] = {}
         self.started_at = services.now()
         self.started = time.monotonic()
@@ -171,6 +158,14 @@ class Runner:
         self.deliveries: list[Delivery] = []
         self.warnings: list[str] = []
         self.error: str | None = None
+
+    @property
+    def alerts(self) -> Alerts:
+        s = self.settings
+        return Alerts(
+            data_store(s), self.services.router, self.log, self.run_date, self.run_id,
+            tick_time=s.tick_time, dry_run=s.dry_run,
+        )  # fmt: skip
 
     @contextmanager
     def step(self, name: str, *, fatal: bool = True, consequence: str = "") -> Iterator[None]:
@@ -202,27 +197,24 @@ class Runner:
         self.log.info(f"{name}: done in {seconds}s", step=name, seconds=seconds)
 
     def alert(self, step: str, error: BaseException) -> None:
-        if self.settings.dry_run:
-            return
+        """The failure alert of this record (`<ledger step>.failed`), once per tick."""
         try:
-            text = format_alert(step, error, logs_url(), self.subject, self.note)
-            self.services.router.notify("admin", text)
+            note = self.settings.retry_note
+            text = format_alert(step, error, logs_url(), self.subject, note)
+            self.alerts.send(f"{self.ledger_step}.failed", text, self.alerts.tick)
         except Exception as inner:  # noqa: BLE001 - an alert must never hide the real error
             self.log.warning(f"could not send the admin alert: {scrub(str(inner))}", step=step)
 
     def notice(self, text: str, step: str) -> None:
-        """A warning or reminder for the admin chat. Logged, and sent unless it is a dry run."""
+        """A warning of a step for the admin chat (`<ledger step>.<step>`), once per tick."""
         self.log.warning(text, step=step)
-        if self.settings.dry_run:
-            return
         try:
-            self.services.router.notify("admin", text)
+            self.alerts.send(f"{self.ledger_step}.{step}", text, self.alerts.tick)
         except Exception as inner:  # noqa: BLE001
             self.log.warning(f"could not send the admin notice: {scrub(str(inner))}", step=step)
 
     def record(
         self,
-        step: str,
         status: str,
         *,
         reason: str | None = None,
@@ -233,7 +225,7 @@ class Runner:
         never a failed run: the step's work is done by then."""
         s = self.settings
         record = Record(
-            run_id=self.run_id, run_date=self.run_date, step=step, trigger=s.trigger,
+            run_id=self.run_id, run_date=self.run_date, step=self.ledger_step, trigger=s.trigger,
             image=image_tag(), dry_run=s.dry_run, force=s.force, to=s.to, status=status,
             reason=reason, started_at=self.started_at, finished_at=self.services.now(),
             seconds=round(time.monotonic() - self.started, 1),
@@ -265,49 +257,51 @@ def extract_step(
     log: JsonLog,
     subject: str,
     source: str = "moka",
-    note: str | None = None,
 ) -> RunResult:
     """Extract one source into `landing/` of the data store, send the token reminder, and
-    record `extract-<source>`. Raises StepFailed; `note` goes into its alert."""
-    run = Runner(settings, services, log, subject, note)
+    record `extract-<source>`. Raises StepFailed; its alert ends with `settings.retry_note`."""
+    run = Runner(settings, services, log, subject, f"extract-{source}")
     try:
         with run.step("extract"):
             extraction = services.extract(data_store(settings).url(LANDING))
     except StepFailed:
-        run.record(f"extract-{source}", "failed")
+        run.record("failed")
         raise
     manifest = extraction.manifest
     with run.step("token", fatal=False, consequence="The token reminder was skipped."):
-        notice = token_expiry_notice(manifest, services.now(), settings.token_warn_days)
-    if notice:
-        run.notice(notice, "token")
+        now = services.now()
+        notice = token_expiry_notice(manifest, now, settings.token_warn_days)
+        if notice:
+            log.warning(notice, step="token")
+            scope = token_scope(run.alerts, token_days_left(manifest, now) or 0)
+            run.alerts.send(f"extract-{source}.token", notice, scope)
     run.warnings += list(manifest.get("checks", {}).get("warnings", []))
     landed = f"{LANDING}/{source}/{manifest['run_date']}" if "run_date" in manifest else None
     run.record(
-        f"extract-{source}", "ok", inputs={"window": manifest.get("window")},
-        outputs=[landed] if landed else [],
+        "ok", inputs={"window": manifest.get("window")}, outputs=[landed] if landed else [],
     )  # fmt: skip
     return extraction
 
 
 def warehouse_step(
-    settings: RunSettings, services: Services, log: JsonLog, subject: str, note: str | None = None
+    settings: RunSettings, services: Services, log: JsonLog, subject: str
 ) -> BuildInfo:
     """Build the warehouse of the run date in the data store and record `warehouse`. Raises
-    StepFailed (a missing config file, a failing error check); `note` goes into its alert."""
-    run = Runner(settings, services, log, subject, note)
+    StepFailed (a missing config file, a failing error check); its alert ends with
+    `settings.retry_note`."""
+    run = Runner(settings, services, log, subject, "warehouse")
     try:
         with run.step("warehouse"):
             info = build_warehouse(
                 data_store(settings), run.run_date, settings.config, now=services.now()
             )
     except StepFailed:
-        run.record("warehouse", "failed")
+        run.record("failed")
         raise
     run.warnings += [f"data check: {w}" for w in info.checks.warnings]
     marts = [f"{WAREHOUSE}/{info.date}/marts/{m}.parquet" for m in info.marts]
     run.record(
-        "warehouse", "ok",
+        "ok",
         inputs={
             "landing": {s: f"{r.run_date}" for s, r in info.landing.items()},
             "config": info.config,
@@ -346,7 +340,7 @@ def run_report_job(
         f"report {report.id} for {anchor}", step="start", report=report.id, anchor=str(anchor),
         dry_run=dry, force=settings.force, to=settings.to,
     )  # fmt: skip
-    run = Runner(settings, services, log, subject)
+    run = Runner(settings, services, log, subject, f"report-{report.id}")
     inputs: dict = {"report": report.id, "anchor": f"{anchor:%Y-%m-%d}"}
     outputs: list[str] = []
     try:
@@ -365,23 +359,20 @@ def run_report_job(
                 location = prepare(replace(settings, run_id=run.run_id), services, log, subject)
             except StepFailed as failed:
                 run.error = f"step {failed.step} failed"
-                run.record(
-                    f"report-{report.id}", "skipped", reason=f"step {failed.step} failed",
-                    inputs=inputs,
-                )  # fmt: skip
+                run.record("skipped", reason=f"step {failed.step} failed", inputs=inputs)
                 log.error(f"report {report.id} failed", step="end", report=report.id)
                 return 1
             run.settings = replace(settings, warehouse=location)
         status = _report_steps(run, report, anchor, inputs, outputs)
     except StepFailed:
-        run.record(f"report-{report.id}", "failed", inputs=inputs, outputs=outputs)
+        run.record("failed", inputs=inputs, outputs=outputs)
         _write_index(run)
         log.error(
             f"report {report.id} failed", step="end", report=report.id,
             seconds_by_step=run.timings,
         )  # fmt: skip
         return 1
-    run.record(f"report-{report.id}", status, inputs=inputs, outputs=outputs)
+    run.record(status, inputs=inputs, outputs=outputs)
     _write_index(run)
     log.info(
         f"report {report.id} for {anchor} finished in {time.monotonic() - run.started:.1f}s",

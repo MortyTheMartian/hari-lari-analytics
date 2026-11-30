@@ -49,6 +49,12 @@ reference_date: 2026-11-22
 tick:
   times: ["04:00", "06:00"]
 
+# The ops alerts to the admin audience. A source is stale when its newest record (the newest
+# sale, for Moka) is more than `stale_after_days` days before the tick's date: at 2, one closed
+# day stays silent, and two days without a record are announced once that day.
+alerts:
+  stale_after_days: 2
+
 # Where reports and alerts go. An endpoint is one chat or one folder; its address (a chat id, a
 # folder id) is never written here. The job reads it from the environment variable named after
 # the secret, upper case with `_` for `-` (`telegram-chat-id` is TELEGRAM_CHAT_ID). The Drive

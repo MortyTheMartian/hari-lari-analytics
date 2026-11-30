@@ -116,6 +116,7 @@ warehouse/latest.json              the newest good build
 reports/<report>/<anchor>/         PDF, PNG, XLSX, text, bundle.json
 reports/index.json                 every report and anchor, for the frontend
 runs/<date>/<run id>-<step>.json   the run ledger
+alerts/<key>.json                  when each admin alert was last sent (its de-duplication, t22)
 config/                            private business config (aliases, groups, margins, targets, staff costs)
 ```
 
@@ -201,7 +202,7 @@ fields; what only one source knows goes under `source_info`.
 - **A run whose checks fail writes no manifest**, so it never lands; the ledger records the
   failure. `checks.warnings` land with the run and reach the data notes as today.
 - **`source_info`** holds what one source alone knows. The Moka token's expiry stays there; the
-  tick reads it for the reminder until the alerts take it over (t22).
+  extract step reads it for the token reminder of the alerts (t22).
 
 The manifest of 25 Nov 2026 has `run_at`, `since`, `until`, `row_counts`, `first_sale`,
 `last_sale`, `http_calls`, `duration_seconds`, the token fields, `errors` and `warnings`; t12
@@ -345,8 +346,8 @@ D30:
   scheduled tick sends this notice: a run by hand, a dry run and a run with `--to` do not; a report whose `deliver.when` held no condition
   (`quiet`) is not missing.
 - **A good day sends no message**; the ledger shows it (`hari-lari-runs list`). A tick that never
-  starts cannot alert about itself; the freshness alert of t22 catches it on the next day that
-  runs.
+  starts cannot alert about itself; the next tick that runs announces the days without a ledger
+  record or a landing, with the reports due then and not sent (t22, "Alerts and notices").
 
 ## The run ledger
 
@@ -418,9 +419,9 @@ sends only to the targets that did not get the report.
 ## Delivery
 
 Status: the design of phase C, agreed by the owner on 30 Nov 2026 (plan task t20, D32 to D34).
-The channels are built (t21, below, "Built in t21"); the alerts module with its keys and
-de-duplication is t22. Until t21 is released, the live image still has the named Telegram
-targets of D14 and `deliver: { telegram, drive }`.
+The channels are built (t21, below, "Built in t21"), and so is the alerts module with its keys
+and de-duplication (t22, "Alerts and notices"). Until t21 is released, the live image still
+has the named Telegram targets of D14 and `deliver: { telegram, drive }`.
 
 A report says who reads it; `project.yml` says how each reader is reached; `distribution` does
 the reaching. A new chat, a new audience or, later, email is config plus at most one channel
@@ -598,9 +599,43 @@ publish, so the preview shows the real link. `--to admin` keeps working as the r
 
 Ops alerts, the token reminder and the other admin notices are text-only messages to the
 `admin` audience, sent by `orchestration` through the same channels and never to a sink. The
-one alerts module with its keys and de-duplication per tick is t22. The late notice of D30 is a
-text-only message to the message endpoints of the report's own audiences that did not get the
-report.
+late notice of D30 is a text-only message to the message endpoints of the report's own
+audiences that did not get the report.
+
+Built in t22: every admin message goes through one module, `orchestration/alerts.py`
+(`Alerts.send`); the texts and the scrubbing stay in `distribution/notices.py`. An alert has a
+**key**, the ledger step and what happened to it, and a **scope**, when it may go again; it is
+sent once per key and scope.
+
+| Key | When | Scope |
+| --- | --- | --- |
+| `extract-<source>.failed` | a source did not land (HTTP error, timeout, a failed source check) | tick |
+| `warehouse.failed` | the build failed: a missing config file, or a data check of severity error (the alert lists the failing checks and rows) | tick |
+| `report-<id>.failed` | a step of a report failed (`model`, `report`, `upload`, `deliver`) | tick |
+| `<step>.<phase>` | a step's notice that does not fail it: `report-<id>.publish`, `.marker`, `.index`, `.ledger` | tick |
+| `extract-<source>.token` | the source's token expires within 45 days (`source_info.token_expires_at`) | week; day in the last 7 days |
+| `extract-<source>.stale` | the newest record of the source's newest landing (`latest_at`, else the end of the run) is more than `alerts.stale_after_days` (project.yml, 2) days before the run date | day |
+| `tick.missed` | days before this one with no ledger record and no landing (at most a week back), with the reports due then and not sent and the command for each | day |
+| `report-<id>.late` | the last tick ended and a due report is still not sent (the admin's half of D30's late notice) | day |
+
+- **The tick scope** is the run date and the scheduled tick the run belongs to (project.yml
+  `tick.times`; a run belongs to the latest time it started at most 15 minutes before):
+  `2026-11-30 04:00`. Cloud Run's retry of a failed 04:00 tick therefore stays silent, while
+  the 06:00 tick alerts again and ends with "This was the last tick today." instead of "The
+  06:00 tick tries again." A failure alert of a report in a tick names the retry too. A run by
+  hand is its own scope (`run <run id>`), so each one alerts.
+- **The record** of a key is `alerts/<key>.json` under the data root: its last 20 scopes, the
+  run and the text of the last send. An alert that did not reach every admin chat is not
+  recorded, so the next run sends it again. A dry run sends and records nothing; the log shows
+  what would have gone out (`dry run: no alert <key>`).
+- **The token reminder** used to go with every extraction; on the daily tick that would be a
+  message a day for 45 days, so it goes once a week (the ISO week), as with the weekly job.
+- **A missed tick** is read from the keys of the ledger and the landing dates, not from the
+  records, so the check costs two listings. A day on which something ran by hand counts as
+  run. A new data root, with no earlier day, misses nothing.
+- **A stale source** is checked after the extraction, whether it landed or not: Moka lands
+  every day but may hold no new sale (the till stopped syncing, the café was closed), and a
+  source that keeps failing gets older each day. One closed day stays below the threshold.
 
 ### The ledger
 
@@ -634,8 +669,8 @@ counting.
 - **`orchestration/report_cli.py`** is the one place that names Telegram and Drive: it builds the
   router from the secrets. A contract of `lint-imports` keeps the rest of `orchestration` off
   `distribution.telegram` and `distribution.drive`.
-- **Not part of t21:** the alerts module with its keys and de-duplication (t22); the stock
-  alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
+- **Not part of t21:** the alerts module with its keys and de-duplication (built in t22,
+  "Alerts and notices"); the stock alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
   and they are the same as before.
 
 ## Frontend
