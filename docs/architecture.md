@@ -694,9 +694,9 @@ comparison is last week's Monday (anchor = yesterday, comparison = anchor minus 
 previous day). It is one phone photo of two pages with a short caption, and a PDF.
 
 **When and to whom.** `schedule: { cron: "0 5 * * *" }`: due every day, sent by the 05:00 tick,
-retried by the 06:00 one (D35). It is delivered to the `admin` audience until the owners have read
-one and named the audience: then `audience: managers` (whose chat replaces `group` in
-`project.yml`) or `owners`, and nothing else changes.
+retried by the 06:00 one (D35). It is delivered to the `managers` audience, which is today the
+group "HL Reporting" (the endpoint `group`, as for the owners); a chat of its own for the managers
+is a change in `project.yml` only.
 
 **The sections, uneven on purpose.** Three are detailed and answer the question of the morning
 ("was yesterday good, and why"); the rest are one block each.

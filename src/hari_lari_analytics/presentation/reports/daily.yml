@@ -26,11 +26,12 @@ text_blocks:
     - component: day_kpis
     - insights: { top: 3 }
 insights: chart
-# To the admin chat until the owners have read one and named the audience (plan t46): then
-# `audience: managers` (its chat is named in project.yml) or `owners`, nothing else changes.
+# To `managers`: today the group "HL Reporting" (project.yml). A chat of its own for the managers
+# is one line there (`endpoints`, `audiences.managers`); nothing changes in this file. `admin`
+# is the private test: `tick --to admin`.
 deliver:
   to:
-    - { audience: admin, image: photo, text: daily_caption }
+    - { audience: managers, image: photo, text: daily_caption }
 pages:
   - id: day
     title: "{{ anchor.strftime('%A %d %b %Y') }}"

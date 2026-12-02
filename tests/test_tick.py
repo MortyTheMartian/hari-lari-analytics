@@ -100,7 +100,7 @@ def test_the_packaged_reports_on_the_tick():
     assert ids(due_reports(reports, date(2026, 12, 1), slot="06:00")) == ["daily"]  # the retry
 
 
-def test_the_packaged_daily_report_runs_every_day_at_five_and_goes_to_the_admin_chat():
+def test_the_packaged_daily_report_runs_every_day_at_five_and_goes_to_the_managers():
     from hari_lari_analytics.presentation.components import load_components
     from hari_lari_analytics.presentation.reports import load_reports
 
@@ -109,7 +109,7 @@ def test_the_packaged_daily_report_runs_every_day_at_five_and_goes_to_the_admin_
     assert all(cron_matches(daily.schedule.cron, date(2026, 12, d)) for d in range(1, 15))
     assert daily.schedule.at in project().tick.times  # a tick of its own
     (message,) = daily.deliver.to
-    assert (message.audience, message.image, message.text) == ("admin", "photo", "daily_caption")
+    assert (message.audience, message.image, message.text) == ("managers", "photo", "daily_caption")
 
 
 def test_a_report_waits_for_the_first_tick_at_or_after_its_time():
