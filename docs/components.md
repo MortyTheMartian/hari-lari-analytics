@@ -1416,6 +1416,18 @@ schedule, which the cut-over adds (9.7) so that nothing runs it before then.
 `report_pdf.py` and `deliver/caption.py` until they were deleted (9.7b); the pages, chips, footer
 and empty page are still checked against the periods and the lines.
 
+**Phone pages, the photo and a report's sample size (t46).** `page: phone` draws every page of
+the report as a narrow portrait page (5.4 inches wide, one column of slots) instead of A4
+landscape; a visual keeps the size in inches it has on A4, so its `min_size` asks for the same
+inches. A phone page fits its content: after the queries ran, a row gives up the room its slots
+leave empty (the sentence lines a chart did not need, the room under a table, a list of notes or
+a share bar, whose visuals measure their content), and the page is that much shorter.
+`outputs.photo` lists pages drawn one under the other as one image, `<report>_<date>_photo.png`,
+at the resolution whose long side is 2560 px (Telegram scales a photo down to that), and
+`deliver.to[].image: photo` sends it. `min_n` replaces the default sample-size rule of
+project.yml for the report's queries (the daily report: 10 orders, as a day has about 25); a
+metric with its own `min_n` keeps it.
+
 **Repeats as built (8.5, `reports.py`).** `repeat` takes one parameter and either a list of
 values or `{ dimension, top, by, window, model }`: the `top` members of a dimension by a metric
 over a window (`window: $period` reads the parameter), decided under the report's `where` (the

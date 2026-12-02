@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_changes
+title: Categories
+description: >-
+  One row per adjusted category, largest first: its net sales, the change against the
+  comparison as a number and as a bar around zero, and the items sold; the
+  categories sold only in the comparison are kept, and the total closes the table.
+hint: >-
+  Sorted by net sales{% if meta.compare_ok %} · Δ and bar vs {{ meta.window.compare_label }}{% endif %}
+params: { period: L1D }
+query:
+  model: fct_sales_lines
+  dimensions: [adjusted_category]
+  metrics: [net_sales, items_sold]
+  window: $period
+  compare: prior
+  totals: true
+  keep_prior_only: true
+transforms:
+  - sort_limit: { by: net_sales }
+visual:
+  type: table
+  columns: [net_sales, items_sold]
+  deltas: { net_sales: delta }
+  delta_bars: [net_sales]
+  bold: [net_sales]
+insights: [{ movers: { metrics: [net_sales] } }]

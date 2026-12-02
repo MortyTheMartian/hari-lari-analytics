@@ -388,6 +388,8 @@ def run_report(
     theme: Theme = DEFAULT_THEME,
 ) -> ReportRun:
     """Run a report on the models of a run: its pages, text blocks and sheets, as data."""
+    if report.spec.min_n is not None:
+        ctx = replace(ctx, registry=replace(ctx.registry, default_min_n=report.spec.min_n))
     anchor = ctx.calendar.anchor
     pages = [
         run_page(p, ctx, report.spec.insights) for p in expand(report, anchor, DataResolver(ctx))

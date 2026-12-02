@@ -1,4 +1,5 @@
-"""Transforms over time: `per_trading_day` and `growth_vs_previous`."""
+"""Transforms over time: `per_trading_day`, `growth_vs_previous`, `same_weekday` and
+`running_total`."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import pandas as pd
 
 from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.analysis.transforms import (
+    NoOptions,
     Options,
     Requirements,
     TransformContext,
@@ -161,3 +163,69 @@ def growth_vs_previous(result: Result, options: GrowthOptions, ctx: TransformCon
         df = df[keep].drop(columns="in_window").reset_index(drop=True)
         return result.replace(df, buckets=tuple(b for b in meta.buckets if b.ordinal >= 0))
     return result.replace(df)
+
+
+# --- same_weekday -------------------------------------------------------------------------------
+
+
+@transform("same_weekday", NoOptions, shapes=("series",))
+def same_weekday(result: Result, options: NoOptions, ctx: TransformContext) -> Result:
+    """Keep the days on the weekday of the window's last day: a daily series over eight weeks
+    becomes the last eight Thursdays when the anchor is a Thursday.
+
+    It needs a daily series; total rows are dropped, since they cover every day of the window."""
+    meta = result.meta
+    time = time_dimension(result)
+    if time is None or meta.grain != "day" or meta.window is None:
+        raise TransformError(
+            f"transform same_weekday: needs a daily series, not grain {meta.grain or 'none'}"
+        )
+    weekday = meta.window.current.end.weekday()
+    days = pd.to_datetime(result.df[time])
+    keep = days.dt.day_of_week.eq(weekday).to_numpy()  # a total row has no day and is dropped
+    df = result.df[keep].reset_index(drop=True)
+    buckets = tuple(b for b in meta.buckets if b.start.weekday() == weekday)
+    ordinals = {b.ordinal for b in buckets}
+    prior = tuple(b for b in meta.prior_buckets if b.ordinal in ordinals)
+    return result.replace(df, buckets=buckets, prior_buckets=prior)
+
+
+# --- running_total ------------------------------------------------------------------------------
+
+
+class RunningTotalOptions(Options):
+    metrics: list[str] | None = None  # default: every summing metric of the result
+
+
+@transform("running_total", RunningTotalOptions, shapes=("rows", "series"))
+def running_total(result: Result, options: RunningTotalOptions, ctx: TransformContext) -> Result:
+    """Replace each summing metric by its running total over the regular rows in their order
+    (the hours of a day, the days of a window), and its prior by the prior's running total; the
+    changes are recomputed. A row without a prior value adds 0 when the comparison is valid.
+
+    Total rows keep their values, which equal the last running total. Use it after
+    `fill_domain`, so every hour is a row."""
+    meta, df = result.meta, result.df.copy()
+    available = meta.value_metrics
+    chosen = options.metrics or [m for m, spec in available.items() if _is_sum(spec)]
+    for m in chosen:
+        if m not in available or not _is_sum(available[m]):
+            raise TransformError(
+                f"transform running_total: {m} is not a summing metric of the result "
+                f"({', '.join(m for m, s in available.items() if _is_sum(s))})"
+            )
+    regular = ~df["is_total"].astype(bool) if "is_total" in df else pd.Series(True, df.index)
+    specs = dict(meta.metrics)
+    for m in chosen:
+        df[m] = df[m].astype(float)
+        df.loc[regular, m] = df.loc[regular, m].fillna(0).cumsum()
+        if f"prior_{m}" in df and meta.compare_ok:
+            df[f"prior_{m}"] = df[f"prior_{m}"].astype(float)
+            df.loc[regular, f"prior_{m}"] = df.loc[regular, f"prior_{m}"].fillna(0).cumsum()
+            df[f"{m}_change"] = df[m] / df[f"prior_{m}"].where(lambda s: s != 0) - 1
+            df[f"{m}_delta"] = df[m] - df[f"prior_{m}"]
+        spec = specs[m]
+        specs[m] = dataclasses.replace(
+            spec, label=f"{spec.label}, running total", additivity="none"
+        )
+    return result.replace(df, metrics=specs)

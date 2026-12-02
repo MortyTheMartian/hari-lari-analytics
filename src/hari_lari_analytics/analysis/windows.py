@@ -93,6 +93,8 @@ class Window:
 
     @property
     def label(self) -> str:
+        if self.start == self.end:
+            return f"{self.start:%a %d %b %Y}"
         return f"{self.start:%d %b %Y} – {self.end:%d %b %Y}"
 
     def contains(self, d: date) -> bool:

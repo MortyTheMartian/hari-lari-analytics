@@ -10,6 +10,7 @@ from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.presentation.present import Row, present
 from hari_lari_analytics.presentation.visuals import (
     ALL_SHAPES,
+    POINT,
     Area,
     DrawContext,
     Options,
@@ -90,6 +91,15 @@ def _notes_text(result: Result, options: NotesCardOptions, ctx: DrawContext) -> 
     return lines
 
 
+def _notes_height(area: Area, result: Result, options: NotesCardOptions, ctx: DrawContext) -> float:
+    rows = _note_rows(result, options)
+    shown = rows[: options.max_items]
+    lines = sum(len(wrap(_note(r, options), area, "body", 0.95)) for r in shown) or 1
+    lines += len(rows) > len(shown)
+    # a little more than the lines, or `_draw_items` counts one line too few in the room
+    return (lines + 0.4) * area.theme.size("body") * LINE * POINT
+
+
 @visual(
     "notes_card",
     NotesCardOptions,
@@ -97,6 +107,7 @@ def _notes_text(result: Result, options: NotesCardOptions, ctx: DrawContext) -> 
     min_size=(0.2, 0.12),
     check=_notes_check,
     text=_notes_text,
+    height=_notes_height,
 )
 def notes_card(area: Area, result: Result, options: NotesCardOptions, ctx: DrawContext) -> None:
     """A short list of notes, one per row (the anomalies, the closures): a column with an

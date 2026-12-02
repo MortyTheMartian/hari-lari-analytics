@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: sales_through_day
+title: Net sales through the day
+description: >-
+  The running total of net sales hour by hour, from the first to the last hour with a sale,
+  with the comparison's running total as ticks: where the gap between the two days opened.
+hint: >-
+  Running total by hour, IDR{% if meta.compare_ok %} · ticks = {{ meta.window.compare_label }}{% endif %}
+params: { period: L1D }
+query:
+  model: fct_orders
+  dimensions: [hour_of_day]
+  metrics: [net_sales]
+  where: { counts_as_order: true }  # a fully refunded receipt adds no hour
+  window: $period
+  compare: prior
+  keep_prior_only: true
+transforms: [fill_domain, running_total]
+visual: { type: bar_trend, metric: net_sales, growth: false }

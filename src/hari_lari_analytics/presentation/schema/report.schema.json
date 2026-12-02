@@ -11,22 +11,27 @@
             "aov_basket_bridge",
             "aov_drivers",
             "attach_rate_trend",
+            "category_changes",
             "category_contributive_aov",
             "category_penetration",
             "data_notes",
+            "day_kpis",
             "discount_codes",
             "full_history_amounts",
             "full_history_kpis",
             "key_figures",
             "last_sale",
             "lines_export",
+            "net_sales_bridge",
             "net_sales_drivers",
             "orders_by_hour",
             "orders_by_weekday_hour",
             "payment_types",
             "period_kpis",
             "period_summaries",
+            "sales_through_day",
             "sales_trend",
+            "same_weekday_sales",
             "stock_alert",
             "stock_by_status",
             "stock_counted_at",
@@ -116,22 +121,27 @@
                 "aov_basket_bridge",
                 "aov_drivers",
                 "attach_rate_trend",
+                "category_changes",
                 "category_contributive_aov",
                 "category_penetration",
                 "data_notes",
+                "day_kpis",
                 "discount_codes",
                 "full_history_amounts",
                 "full_history_kpis",
                 "key_figures",
                 "last_sale",
                 "lines_export",
+                "net_sales_bridge",
                 "net_sales_drivers",
                 "orders_by_hour",
                 "orders_by_weekday_hour",
                 "payment_types",
                 "period_kpis",
                 "period_summaries",
+                "sales_through_day",
                 "sales_trend",
+                "same_weekday_sales",
                 "stock_alert",
                 "stock_by_status",
                 "stock_counted_at",
@@ -551,6 +561,14 @@
           "default": [],
           "title": "Png"
         },
+        "photo": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Photo",
+          "type": "array"
+        },
         "text": {
           "default": [],
           "items": {
@@ -797,22 +815,27 @@
             "aov_basket_bridge",
             "aov_drivers",
             "attach_rate_trend",
+            "category_changes",
             "category_contributive_aov",
             "category_penetration",
             "data_notes",
+            "day_kpis",
             "discount_codes",
             "full_history_amounts",
             "full_history_kpis",
             "key_figures",
             "last_sale",
             "lines_export",
+            "net_sales_bridge",
             "net_sales_drivers",
             "orders_by_hour",
             "orders_by_weekday_hour",
             "payment_types",
             "period_kpis",
             "period_summaries",
+            "sales_through_day",
             "sales_trend",
+            "same_weekday_sales",
             "stock_alert",
             "stock_by_status",
             "stock_counted_at",
@@ -1156,6 +1179,7 @@
       "default": {
         "pdf": false,
         "png": [],
+        "photo": [],
         "text": [],
         "xlsx": []
       }
@@ -1196,6 +1220,28 @@
       ],
       "title": "Insights",
       "type": "string"
+    },
+    "page": {
+      "default": "a4_landscape",
+      "enum": [
+        "a4_landscape",
+        "phone"
+      ],
+      "title": "Page",
+      "type": "string"
+    },
+    "min_n": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min N"
     },
     "repeat": {
       "anyOf": [

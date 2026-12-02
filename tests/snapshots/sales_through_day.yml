@@ -1,0 +1,12 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: sales_through_day
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: rows
+  csv: |
+    hour_of_day,is_total,net_sales,prior_net_sales,net_sales_change,net_sales_delta,n_orders,prior_n_orders,trading_days,prior_trading_days
+    11,False,15000,0,,15000,1,0,1,0

@@ -50,7 +50,9 @@ def headline(value: float, is_idr: bool) -> str:
 
 
 def date_range(start: date, end: date) -> str:
-    """A range of days, short where the month or year repeats: 16–22 Nov 2026."""
+    """A range of days, short where the month or year repeats: 16–22 Nov 2026; one day alone."""
+    if start == end:
+        return f"{end:%-d %b %Y}"
     if start.year != end.year:
         return f"{start:%-d %b %Y} – {end:%-d %b %Y}"
     if start.month != end.month:

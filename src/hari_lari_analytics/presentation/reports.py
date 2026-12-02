@@ -52,6 +52,7 @@ from hari_lari_analytics.presentation.components import (
 )
 from hari_lari_analytics.presentation.formats import days_ending
 from hari_lari_analytics.presentation.layouts import GridSpec, LayoutError, Rect, SlotSpec
+from hari_lari_analytics.presentation.visuals.theme import PAGE_SIZES
 from hari_lari_analytics.semantic.registry import Registry, RegistryError, default_registry
 
 SCHEMA_REF = "# yaml-language-server: $schema=../schema/report.schema.json"
@@ -127,6 +128,7 @@ class ComponentRef(_Strict):
 class OutputsSpec(_Strict):
     pdf: bool = False
     png: list[str] | Literal["all"] = []  # page ids (a repeated page's base id covers them all)
+    photo: list[str] = []  # page ids, drawn one under the other as one image: `image: photo`
     text: list[str] = []  # the text blocks to render
     xlsx: list[str | ComponentRef] = []  # the components, one sheet each
 
@@ -187,7 +189,7 @@ class DeliverEntry(_Strict):
     """One message to one or more audiences (docs/architecture.md, "A report's `deliver`")."""
 
     audience: str | list[str]  # one name, or a list: the endpoints of all, each once
-    image: str | None = None  # a page of `outputs.png`; the text is its caption
+    image: str | None = None  # a page of `outputs.png`, or `photo`; the text is its caption
     documents: list[Literal["pdf", "xlsx"]] = []
     text: str | None = None  # a text block of `outputs.text`
     publish: PublishSpec | None = None
@@ -327,6 +329,12 @@ class ReportSpec(_Strict):
     # "Insights"). It only decides what is drawn: the rules run anyway, for `deliver.when`, the
     # text blocks and the bundle.
     insights: Literal["chart", "none"] = "none"
+    # phone: a narrow portrait page, one column, for reading on a phone; the visuals keep the
+    # size in inches they have on A4
+    page: Literal["a4_landscape", "phone"] = "a4_landscape"
+    # the default sample-size rule for this report's queries, instead of `min_n` of project.yml
+    # (a day has far fewer orders than a week); a metric with its own `min_n` keeps it
+    min_n: int | None = Field(default=None, ge=1)
     repeat: dict[str, RepeatValues] | None = None  # every page, repeated
     pages: list[PageItem] = Field(min_length=1)
 
@@ -806,6 +814,7 @@ def _bind_slot(
             foot_lines=visuals.FOOT_RESERVE_LINES
             if report.spec.insights == "chart" and has_rules(ref.bound)
             else 0,
+            size=PAGE_SIZES[report.spec.page],
         )
     except LayoutError as error:
         raise ReportError(str(error)) from None
@@ -837,7 +846,7 @@ def _bind_page(
     params = {**scope, **page.params}
     title = render(page.title, context(report, anchor, params), f"{where_page}: title")
     try:
-        placed = layouts.place(page.grid, page.slots, where_page)
+        placed = layouts.place(page.grid, page.slots, where_page, PAGE_SIZES[report.spec.page])
     except LayoutError as error:
         raise ReportError(str(error)) from None
     slots = [
@@ -1019,6 +1028,9 @@ def _output_problems(report: Report) -> list[str]:
     for page in [] if png == "all" else png:
         if page not in page_ids:
             problems.append(f"outputs.png: no page {page} (pages: {', '.join(sorted(page_ids))})")
+    for page in spec.outputs.photo:
+        if page not in page_ids:
+            problems.append(f"outputs.photo: no page {page} (pages: {', '.join(sorted(page_ids))})")
     for name in spec.outputs.text:
         if name not in spec.text_blocks:
             problems.append(f"outputs.text: no text block {name}")
@@ -1097,7 +1109,10 @@ def _delivery_problems(report: Report, page_ids: set[str]) -> list[str]:
                 reached[chat] = i
         if entry.text is not None and entry.text not in spec.outputs.text:
             problems.append(f"{where}: text: {entry.text} is not listed in outputs.text")
-        if entry.image is not None:
+        if entry.image == "photo":
+            if not spec.outputs.photo:
+                problems.append(f"{where}: image: photo needs the pages of outputs.photo")
+        elif entry.image is not None:
             if entry.image not in page_ids:
                 problems.append(f"{where}: image: no page {entry.image}")
             elif png != "all" and entry.image not in png:

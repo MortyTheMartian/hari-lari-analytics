@@ -26,13 +26,14 @@ def change_color(p: Palette, value: float, up_is_good: bool = True) -> str:
 
 
 def card(fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "") -> None:
+    fw, fh = fig.get_size_inches()
     fig.patches.append(
         FancyBboxPatch(
             (x, y),
             w,
             h,
-            boxstyle="round,pad=0,rounding_size=0.008",
-            mutation_aspect=W / H,
+            boxstyle=f"round,pad=0,rounding_size={0.008 * W / fw}",
+            mutation_aspect=fw / fh,
             transform=fig.transFigure,
             facecolor=p.card,
             edgecolor=p.edge,
@@ -40,23 +41,33 @@ def card(fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "") -
             zorder=-10,
         )
     )
+    left = x + 0.014 * W / fw
     if title:
-        fig.text(x + 0.014, y + h - 0.032, title, fontsize=10, fontweight="semibold")
+        fig.text(left, y + h - 0.032 * H / fh, title, fontsize=10, fontweight="semibold")
     if hint:
-        fig.text(x + 0.014, y + h - 0.055, hint, fontsize=7.5, color=p.muted)
+        fig.text(left, y + h - 0.055 * H / fh, hint, fontsize=7.5, color=p.muted)
 
 
-def chips(fig: Figure, p: Palette, items: list[tuple[str, str]]) -> None:
-    """Pill-shaped labels, right-aligned in the header; style is "fill", "line" or "muted"."""
+def chips(
+    fig: Figure,
+    p: Palette,
+    items: list[tuple[str, str]],
+    at: tuple[float, float] = (0.965, 0.912),
+    align: str = "right",
+) -> None:
+    """Pill-shaped labels in the header, from `at` (fractions of the page) to the left, or to
+    the right with `align: left`; style is "fill", "line" or "muted"."""
     size, pad = 8, 0.75
+    step = 2 * pad * size + 8
+    leftward = align == "right"
     anchor = None
-    for text, style in reversed(items):
+    for text, style in reversed(items) if leftward else items:
         color = {"fill": p.card, "line": p.text, "muted": p.muted}[style]
         kw = {
             "fontsize": size,
             "color": color,
             "fontweight": "semibold" if style == "fill" else "medium",
-            "ha": "right",
+            "ha": align,
             "va": "center",
             "bbox": {
                 "boxstyle": f"round,pad={pad},rounding_size={pad + 0.5}",
@@ -66,13 +77,13 @@ def chips(fig: Figure, p: Palette, items: list[tuple[str, str]]) -> None:
             },
         }
         if anchor is None:
-            anchor = fig.text(0.965, 0.912, text, **kw)
+            anchor = fig.text(*at, text, **kw)
         else:
             anchor = Annotation(
                 text,
-                xy=(0, 0.5),
+                xy=(0 if leftward else 1, 0.5),
                 xycoords=anchor,
-                xytext=(-(2 * pad * size + 8), 0),
+                xytext=(-step if leftward else step, 0),
                 textcoords="offset points",
                 **kw,
             )
@@ -129,6 +140,35 @@ def table(
         cell.text.set_fontsize(7)
         cell.text.set_fontweight("semibold")
     return t
+
+
+def change_bar(ax, val, vmax: float, up: str, down: str, zero: str, height: float = 0.42) -> None:
+    """A bar from zero to the change, right for up and left for down, on a shared scale."""
+    ax.axvline(0, color=zero, lw=0.6)
+    if not pd.isna(val) and val != 0:
+        ax.barh(0.5, val, left=0, height=height, color=up if val > 0 else down, lw=0)
+    ax.set_xlim(-vmax * 1.05, vmax * 1.05)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+
+
+def change_bar_column(
+    p: Palette, name: str, vmax: float, width: float, up_is_good: bool, group: str | None
+) -> ColumnDefinition:
+    good, bad = p.primary, p.negative
+    return ColumnDefinition(
+        name,
+        title="",
+        group=group,
+        width=width,
+        plot_fn=change_bar,
+        plot_kw={
+            "vmax": vmax if vmax > 0 else 1,
+            "up": good if up_is_good else bad,
+            "down": bad if up_is_good else good,
+            "zero": p.muted,
+        },
+    )
 
 
 def bar_column(

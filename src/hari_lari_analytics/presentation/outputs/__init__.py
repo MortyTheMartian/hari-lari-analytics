@@ -11,7 +11,7 @@ from hari_lari_analytics.presentation.layouts import Overflow
 from hari_lari_analytics.presentation.outputs import pages
 from hari_lari_analytics.presentation.outputs.bundle import write_bundle
 from hari_lari_analytics.presentation.outputs.pdf import write_pdf
-from hari_lari_analytics.presentation.outputs.png import write_png
+from hari_lari_analytics.presentation.outputs.png import write_photo, write_png
 from hari_lari_analytics.presentation.outputs.text import write_text
 from hari_lari_analytics.presentation.outputs.xlsx import write_workbook
 from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, Theme
@@ -44,6 +44,14 @@ def write_outputs(run: ReportRun, out_dir: Path, theme: Theme = DEFAULT_THEME) -
             figures.append(fig)
             if page.page.id in wanted_png:
                 pngs[page.page.id] = write_png(out_dir / f"{stem}_{page.page.id}.png", fig)
+        photo = [
+            fig
+            for base in spec.outputs.photo
+            for page, fig in zip(run.pages, figures, strict=True)
+            if page.page.base == base and page.page.empty_message is None
+        ]
+        if photo:
+            pngs["photo"] = write_photo(out_dir / f"{stem}_photo.png", photo)
         if spec.outputs.pdf:
             title = f"{spec.title} through {run.anchor:%d %b %Y}"
             pdf = write_pdf(out_dir / f"{stem}.pdf", figures, title)

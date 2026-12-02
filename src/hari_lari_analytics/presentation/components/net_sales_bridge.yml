@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: net_sales_bridge
+title: What moved net sales
+description: >-
+  The change of net sales against the comparison, split exactly into the effect of the orders
+  and of the AOV (net sales = orders × AOV, LMDI), as a waterfall. No sentences: the bars say
+  it, and the key figures carry the same split as text.
+hint: "IDR · net sales = orders × AOV"
+params: { period: L1D }
+query:
+  model: fct_sales_lines
+  metrics: [net_sales]
+  window: $period
+  compare: prior
+transforms:
+  - decompose: { identity: sales_volume_value }
+visual: { type: waterfall }

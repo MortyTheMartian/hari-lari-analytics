@@ -6,7 +6,7 @@ A visual is `(area, result, options, ctx) -> None`, registered with `@visual("na
   (docs/components.md, "Visuals"): metrics, elements on or off, emphasis, colour tokens and
   text roles, never a point size or a hex colour.
 - `accepts`: the result shapes it draws; `min_size`: (width, height) in fractions of the A4
-  landscape page, for the layout engine (plan 8.4).
+  landscape page, for the layout engine (plan 8.4); on another page size the same inches.
 - `check(options, query, shape, registry)`: the component loader calls it, so an option that
   names a metric the query does not have fails when the component loads.
 - `text(result, options, ctx)`: the plain-text form for the message text, where there is one.
@@ -37,9 +37,11 @@ from hari_lari_analytics.analysis.queries import SourceQuery
 from hari_lari_analytics.analysis.result import Result, Shape
 from hari_lari_analytics.presentation.visuals import base
 from hari_lari_analytics.presentation.visuals.theme import (
+    A4,
     DEFAULT_THEME,
     TOKENS,
     H,
+    PageSize,
     Role,
     Theme,
     Token,
@@ -160,6 +162,7 @@ class DrawContext:
 Fn = Callable[[Area, Result, Any, DrawContext], None]
 Check = Callable[[Any, "Query | SourceQuery", "Shape | None", Registry], None]
 TextFn = Callable[[Result, Any, DrawContext], list[str]]
+HeightFn = Callable[[Area, Result, Any, DrawContext], float]  # inches the content needs
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,7 @@ class Visual:
     text: TextFn | None
     labels_facets: bool
     description: str
+    height: HeightFn | None = None
 
 
 VISUALS: dict[str, Visual] = {}
@@ -186,8 +190,11 @@ def visual(
     check: Check | None = None,
     text: TextFn | None = None,
     labels_facets: bool = False,
+    height: HeightFn | None = None,
 ) -> Callable[[Fn], Fn]:
-    """Register a visual under `name`; its docstring is its description."""
+    """Register a visual under `name`; its docstring is its description. `height`: the inches
+    its content needs in an area of that width, for a page that fits its content (a list of
+    notes); a visual without it fills its area."""
 
     def register(fn: Fn) -> Fn:
         if name in VISUALS:
@@ -203,6 +210,7 @@ def visual(
             text,
             labels_facets,
             doc[0] if doc else "",
+            height,
         )
         return fn
 
@@ -346,16 +354,23 @@ def draw_facets(
         draw(name, options, cell, facet.result, ctx)
 
 
-CARD_PAD = (0.014, 0.02)  # inside a card, as today's report: left and right, bottom
-CARD_HEAD = {"none": 0.02, "title": 0.05, "hint": 0.072}  # from the card's top to the visual
+CARD_PAD = (0.014 * W, 0.02 * H)  # inches inside a card: left and right, bottom
+CARD_HEAD = {"none": 0.02 * H, "title": 0.05 * H, "hint": 0.072 * H}  # inches, top to visual
+
+
+def card_inset(size: Sequence[float], hint: bool, title: bool = True) -> tuple[float, float, float]:
+    """The padding of a card in fractions of a page of `size` (inches): left and right, bottom,
+    and the head from the card's top to the visual."""
+    fw, fh = size
+    head = CARD_HEAD["hint" if hint else "title" if title else "none"]
+    return CARD_PAD[0] / fw, CARD_PAD[1] / fh, head / fh
 
 
 def card(area: Area, title: str = "", hint: str = "") -> Area:
     """Draw a card over the area with the title and hint, as today's report does, and return the
     area left for the visual."""
     base.card(area.fig, area.theme.palette, *area.rect, title, hint)
-    head = CARD_HEAD["hint" if hint else "title" if title else "none"]
-    px, py = CARD_PAD
+    px, py, head = card_inset(area.fig.get_size_inches(), bool(hint), bool(title))
     rect = (area.x + px, area.y + py, area.w - 2 * px, max(area.h - head - py, 0.01))
     return Area(area.fig, rect, area.theme)
 
@@ -391,6 +406,21 @@ def foot_points(lines: int, theme: Theme = DEFAULT_THEME) -> float:
     return theme.size("hint") * (FOOT_STEP * lines + 0.8)
 
 
+def foot_lines(
+    area: Area, sentences: Sequence[tuple[str, Tone | None]], prefixes: Sequence[str] = ()
+) -> list[tuple[str, str, str]]:
+    """The lines `foot` writes: (mark, colour, text), each sentence wrapped to the width."""
+    theme = area.theme
+    mark_w = area.points_x(theme.size("hint") * 1.4)
+    lines: list[tuple[str, str, str]] = []
+    for i, (text, tone) in enumerate(sentences):
+        prefix = prefixes[i] if i < len(prefixes) else ""
+        full = f"{prefix}: {text}" if prefix else text
+        for k, line in enumerate(wrap(full, area, "hint", 0.97 - mark_w)):
+            lines.append(("●" if k == 0 else "", theme.tone_color(tone), line))
+    return lines
+
+
 def foot(
     area: Area, sentences: Sequence[tuple[str, Tone | None]], prefixes: Sequence[str] = ()
 ) -> Area:
@@ -401,12 +431,7 @@ def foot(
     its sentence."""
     theme = area.theme
     mark_w = area.points_x(theme.size("hint") * 1.4)
-    lines: list[tuple[str, str, str]] = []
-    for i, (text, tone) in enumerate(sentences):
-        prefix = prefixes[i] if i < len(prefixes) else ""
-        full = f"{prefix}: {text}" if prefix else text
-        for k, line in enumerate(wrap(full, area, "hint", 0.97 - mark_w)):
-            lines.append(("●" if k == 0 else "", theme.tone_color(tone), line))
+    lines = foot_lines(area, sentences, prefixes)
     step = area.points_y(theme.size("hint") * FOOT_STEP)
     y = step * (len(lines) - 1)
     for mark, color, line in lines:
@@ -427,9 +452,10 @@ def quiet_tag(
     """The tag in the header row of a card (its rectangle on the page): the right end, `hint`
     size, muted."""
     x, y, w, h = rect
+    fw, fh = fig.get_size_inches()
     fig.text(
-        x + w - CARD_PAD[0],
-        y + h - 0.018,
+        x + w - CARD_PAD[0] / fw,
+        y + h - 0.018 * H / fh,
         text,
         fontsize=theme.size("hint"),
         color=theme.color("muted"),
@@ -438,9 +464,9 @@ def quiet_tag(
     )
 
 
-def page(theme: Theme = DEFAULT_THEME) -> Figure:
-    """An empty A4 landscape page in the theme."""
-    fig = Figure(figsize=(W, H))
+def page(theme: Theme = DEFAULT_THEME, size: PageSize = A4) -> Figure:
+    """An empty page in the theme, A4 landscape unless `size` says otherwise."""
+    fig = Figure(figsize=(size.w, size.h))
     fig.set_facecolor(theme.color("bg"))
     return fig
 

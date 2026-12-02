@@ -16,6 +16,7 @@ from PIL import Image
 
 from hari_lari_analytics.analysis.queries import QueryContext
 from hari_lari_analytics.orchestration import report_cli
+from hari_lari_analytics.presentation import visuals
 from hari_lari_analytics.presentation.builder import (
     BuildError,
     DataResolver,
@@ -25,12 +26,14 @@ from hari_lari_analytics.presentation.builder import (
 )
 from hari_lari_analytics.presentation.components import load_components
 from hari_lari_analytics.presentation.outputs import png_pages
+from hari_lari_analytics.presentation.outputs.png import PHOTO_LONG_SIDE, PNG_DPI, write_photo
 from hari_lari_analytics.presentation.outputs.xlsx import sheet_name
 from hari_lari_analytics.presentation.reports import (
     FILES_URL,
     expand,
     parse_report,
 )
+from hari_lari_analytics.presentation.visuals.theme import PHONE
 from hari_lari_analytics.warehouse.db import open_run
 
 from .conftest import FIXTURES
@@ -463,3 +466,54 @@ def test_the_report_command_is_the_reporting_cli():
     scripts = tomllib.loads(Path("pyproject.toml").read_text())["project"]["scripts"]
     assert scripts["hari-lari-report"] == "hari_lari_analytics.orchestration.report_cli:main"
     assert "hari-lari-weekly" not in scripts and "hari-lari-report-legacy" not in scripts
+
+
+# --- phone pages, the photo, a report's sample size (t46) -----------------------------------------
+
+
+def phone_report(**changes):
+    spec = {
+        "page": "phone",
+        "outputs": {"photo": ["overview"], "text": ["summary"]},
+        "deliver": {"to": [{"audience": "owners", "image": "photo", "text": "summary"}]},
+        "pages": [
+            {
+                "id": "overview",
+                "title": "Overview",
+                "grid": {"columns": 12, "rows": [2]},
+                "slots": [{"component": "payment_types", "row": 1, "col": 1}],
+            }
+        ],
+    }
+    return make(**{**spec, **changes})
+
+
+def test_a_phone_report_writes_one_photo_within_telegrams_long_side(ctx, tmp_path):
+    built = build_report(phone_report(), ctx, tmp_path, GENERATED)
+    assert built.overflows == [], [o.describe() for o in built.overflows]
+    with Image.open(built.pngs["photo"]) as image:
+        width, height = image.size
+    assert width == round(PHONE.w * PNG_DPI)  # one short page: the PNG resolution
+    assert height < PHONE.h * PNG_DPI  # fitted: the row gave up what the card left empty
+
+
+def test_pages_taller_than_telegrams_long_side_are_drawn_at_a_lower_resolution(tmp_path):
+    pages = [visuals.page(size=PHONE), visuals.page(size=PHONE)]
+    with Image.open(write_photo(tmp_path / "photo.png", pages)) as image:
+        assert image.height == PHOTO_LONG_SIDE
+        assert image.width == pytest.approx(PHONE.w * PHOTO_LONG_SIDE / (2 * PHONE.h), abs=1)
+
+
+def test_the_photo_needs_its_pages():
+    with pytest.raises(ValueError, match="image: photo needs the pages of outputs.photo"):
+        phone_report(outputs={"text": ["summary"]})
+
+
+def test_a_report_sets_its_own_sample_size_rule(ctx):
+    def rules(report):
+        slot = run_report(report, ctx, GENERATED).pages[0].slots[1]
+        metrics = slot.facets[0].result.meta.metrics.values()
+        return {n for m in metrics for n in (m.min_n or {}).values()}
+
+    assert rules(make()) == {30}
+    assert rules(make(min_n=2)) == {2}
