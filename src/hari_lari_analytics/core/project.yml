@@ -44,16 +44,33 @@ reference_date: 2026-11-22
 
 # The daily tick (`hari-lari-pipeline tick`): the local times Cloud Scheduler starts it, the
 # first run and its retries. They share the minute, because deploy/ builds the one scheduler
-# job's cron from them (`0 4,6 * * *`). A retry does only what the earlier tick left undone; the
-# last one of the day also tells a report's chats that it is late.
+# job's cron from them (`0 4,5,6 * * *`). A retry does only what the earlier tick left undone; the
+# last one of the day also tells a report's chats that it is late. A report runs on the first
+# tick at or after the time of its `schedule.cron` (the weekly report at 04:00, the daily report
+# at 05:00), so a tick time is also a time a report can be sent at.
 tick:
-  times: ["04:00", "06:00"]
+  times: ["04:00", "05:00", "06:00"]
 
-# The Telegram chats a report may deliver to (`deliver.telegram[].to`). A report names a chat
-# here, never a chat id: each name maps to the Secret Manager secret that holds the id. The job
-# reads it from an environment variable named after the secret, upper case with `_` for `-`
-# (`telegram-chat-id` is TELEGRAM_CHAT_ID). `admin` is required: failure alerts and notices go
-# there. A new chat is a new secret, one line here and a release.
-telegram_targets:
-  group: telegram-chat-id # owners and managers
-  admin: telegram-admin-chat-id
+# The ops alerts to the admin audience. A source is stale when its newest record (the newest
+# sale, for Moka) is more than `stale_after_days` days before the tick's date: at 2, one closed
+# day stays silent, and two days without a record are announced once that day.
+alerts:
+  stale_after_days: 2
+
+# Where reports and alerts go. An endpoint is one chat or one folder; its address (a chat id, a
+# folder id) is never written here. The job reads it from the environment variable named after
+# the secret, upper case with `_` for `-` (`telegram-chat-id` is TELEGRAM_CHAT_ID). The Drive
+# folder id is a plain variable of the job (DRIVE_FOLDER_ID): the folder opens only for the
+# Google accounts it is shared with. A new chat is a new secret, one line here and a release.
+endpoints:
+  group: { telegram: telegram-chat-id } # the owners' and managers' group
+  admin: { telegram: telegram-admin-chat-id }
+  drive: { drive: drive-folder-id } # the week folders, shared with the owners' Google accounts
+
+# Who reads. A report delivers to audiences (`deliver.to[].audience`), never to endpoints. An
+# audience lists endpoints, at most one of them a sink (Drive), whose link goes into the texts
+# of the audience. `admin` is required and needs a chat: failure alerts and notices go there.
+audiences:
+  owners: [group, drive]
+  managers: [group]
+  admin: [admin]

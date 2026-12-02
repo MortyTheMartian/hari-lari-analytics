@@ -265,8 +265,8 @@ def test_the_window_of_the_page_and_the_chips_are_there(tracer):
     assert page["grid"] == {"columns": 12, "rows": [1, 4]}
 
 
-def test_the_text_blocks_keep_the_drive_placeholder(tracer):
-    assert tracer["texts"]["summary"].endswith("{{ drive_url }}")
+def test_the_text_blocks_keep_the_link_placeholder(tracer):
+    assert tracer["texts"]["summary"].endswith("{{ files_url }}")
 
 
 # --- what must not be in it ---------------------------------------------------------------------

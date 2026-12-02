@@ -19,7 +19,28 @@ FONTS = Path(__file__).resolve().parents[2] / "fonts"
 for _font in FONTS.glob("*.ttf"):
     font_manager.fontManager.addfont(str(_font))
 
-W, H = 11.69, 8.27  # A4 landscape, inches
+
+@dataclass(frozen=True)
+class PageSize:
+    """A page and the frame around its grid, in inches. `chips_below`: the header chips go on a
+    line under the title, left-aligned, since a narrow page has no room beside it. `fit`: the
+    page is as tall as its content; a row gives up the room its slots leave empty (sentence
+    lines a chart did not need, the room under a list of notes), so `h` is the most."""
+
+    w: float
+    h: float
+    margin: float  # left and right of the grid
+    header: float  # from the top edge to the grid
+    footer: float  # from the bottom edge to the grid
+    chips_below: bool = False
+    fit: bool = False
+
+
+A4 = PageSize(11.69, 8.27, margin=0.035 * 11.69, header=0.145 * 8.27, footer=0.07 * 8.27)
+# one column for a phone screen; two pages stack into one photo within Telegram's 2560 px
+PHONE = PageSize(5.4, 13, margin=0.28, header=1.2, footer=0.4, chips_below=True, fit=True)
+PAGE_SIZES: dict[str, PageSize] = {"a4_landscape": A4, "phone": PHONE}
+W, H = A4.w, A4.h
 
 Token = Literal[
     "bg",

@@ -29,7 +29,7 @@ agreed on 25 Nov 2026 (plan task 7A.9), D15 to D19 on the same day (plan tasks 8
 | D11 | Meaning of a report or page filter | agreed: two keys, `where` and `focus`, with their query meaning; a filter replaces the component's own on the same dimension, and a slot can opt out | in force |
 | D12 | Running several scheduled reports | agreed: one Cloud Run job for all reports, one Cloud Scheduler job per report that passes `run --report <id>`; the release path still promotes one live job and its dry-run twin | replaced by D22 at the cut-over of phase B (t17) |
 | D13 | Who keeps the scheduler jobs in line with the YAML | agreed: the release workflow, after the dry run and promotion; the release service account gets `cloudscheduler.admin` on the project | replaced by D22 at the cut-over of phase B (t17): the release manages the one tick job |
-| D14 | Telegram chats a report can deliver to | agreed: named targets in `project.yml`, each mapped to the Secret Manager secret of its chat id; `admin` is required; a new chat (managers, a stock-alert group) needs no code | in force until audiences replace targets in phase C (t20) |
+| D14 | Telegram chats a report can deliver to | agreed: named targets in `project.yml`, each mapped to the Secret Manager secret of its chat id; `admin` is required; a new chat (managers, a stock-alert group) needs no code | replaced by D32 (audiences and endpoints) at the release of t21 |
 | D15 | Visual contract | agreed: options say what to show, never how; colours are theme tokens and text sizes text roles; one formatting module reads `project.yml`; a neutral change (`up_is_good: null`) is drawn in the text colour | in force |
 | D16 | Where display strings are made | agreed: one presentation step (`present.py`) turns a result into display cells (value, text, tone, small-sample flag, n); the matplotlib visuals and the JSON bundle both use it | in force |
 | D17 | Small samples in a visual | agreed for now: the value and its change in grey with `n=…`, the change never coloured; to revisit after reading the first reports | in force; to revisit after the owners' feedback (t44) |
@@ -40,7 +40,8 @@ agreed on 25 Nov 2026 (plan task 7A.9), D15 to D19 on the same day (plan tasks 8
 
 D20 to D23 were agreed on 26 Nov 2026 with the platform plan, which continues the go-live plan.
 D24 is reserved for the dbt spike. D25 was agreed on 27 Nov 2026 with
-[architecture.md](architecture.md) (plan task t3).
+[architecture.md](architecture.md) (plan task t3), D26 to D31 the same day (phase B, t10), D32
+to D34 on 30 Nov 2026 (phase C, t20).
 
 - **D20. Break off.** The go-live plan closes after 9.8 and is archived; its open items are
   carried over into the platform plan.
@@ -89,7 +90,44 @@ Agreed by the owner on 27 Nov 2026 (plan task t10); the design is in
 - **D31. One ledger record per step**; a report's record holds its deliveries, each with its own
   status, so a re-run sends only to the targets that missed it. Targets by name, never chat ids.
 
+### Phase C (D32 to D34)
+
+Agreed by the owner on 30 Nov 2026 (plan task t20), each as recommended; the design is in
+[architecture.md](architecture.md), section "Delivery". In force from the release of t21.
+
+- **D32. Endpoints and audiences in `project.yml`** replace `telegram_targets` (D14). An
+  endpoint is one named address of one kind (a Telegram chat, a Drive folder) whose address
+  comes from the variable named after its secret; the Drive folder stays the plain variable
+  `DRIVE_FOLDER_ID`. An audience is a list of endpoints with at most one sink: Drive is an
+  endpoint in an audience, not a report-level step. Today: `owners` (group, drive), `managers`
+  (group), `admin` (admin, required); the weekly report goes to `owners`, and the managers' own
+  chat replaces `group` in `managers` when t46 names it. The names `group` and `admin` stay, so
+  the ledger's earlier records keep counting.
+- **D33. A report names audiences, never channels.** `deliver.when` stays once per report;
+  `deliver.to` lists messages (audience, text, image, documents, publish). One message per chat
+  and report: two entries reaching the same chat are refused. `outputs.telegram` becomes
+  `outputs.text` and `{{ drive_url }}` becomes `{{ files_url }}`; the old keys and the
+  placeholder are refused with a hint.
+- **D34. Sinks publish first, then every chat is tried.** The link of an audience's sink fills
+  `{{ files_url }}` in its messages; a failed upload sends the messages without the link. A
+  failed chat does not stop the others: the report ends `failed`, and the re-run sends only to
+  the chats that missed it. `--to` takes an audience. Alerts and notices go as text-only
+  messages to the `admin` audience; the late notice (D30) to the report's own audiences.
+
+### Daily report (D35)
+
+Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
+[architecture.md](architecture.md), sections "A day" and "Reports".
+
+- **D35. A report's time is the first tick at or after the time of its cron, and the tick gets a
+  05:00 time.** The hour and minute of a schedule were not read (D28); they now say when on a
+  due day a report is first tried, and the later ticks retry it. `tick.times` becomes 04:00,
+  05:00, 06:00 (`0 4,5,6 * * *`), still the one scheduler job `hari-lari-tick`, so the daily
+  report (`0 5 * * *`) uses none of the three free Cloud Scheduler jobs, and the weekly report
+  keeps 04:00. A time after the last tick is refused at load. A run by hand does not read the
+  time. More reports can be loaded onto the same tick the same way; a new job is only needed for
+  something that must start outside the tick's times.
+
 ### Open
 
 - **D24.** dbt-duckdb go or no-go, decided by the owner after the spike (t26).
-- The choices of phase C (t20) are recorded here as they are answered.

@@ -13,8 +13,9 @@ import re
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
+from hari_lari_analytics.core.project import MESSAGE_KINDS
 from hari_lari_analytics.core.store import Store
 
 LEDGER = "runs"
@@ -30,17 +31,26 @@ class _Strict(BaseModel):
 
 
 class Delivery(_Strict):
-    """One channel endpoint of a report: Drive, or a Telegram target by name. `late_notice` is
-    the message that tells a chat the report is late (it does not count as the report)."""
+    """One endpoint of a report: a chat that got the message, or the sink that published the
+    files. `channel` is the endpoint's kind (`telegram`, `drive`), `target` its name and
+    `audience` the audience that reached it. Before phase C a Drive delivery had no target and
+    a delivery no audience. `late_notice` is the message that tells a chat the report is late
+    (it does not count as the report)."""
 
     channel: Literal["drive", "telegram"]
     kind: Literal["report", "late_notice"] = "report"
     target: str | None = None
+    audience: str | None = None
     status: Literal["ok", "failed", "dry_run"]
     folder: str | None = None
     url: str | None = None
-    message_ids: list[int] = []
+    message_ids: list[str] = []  # the provider's ids (records before phase C hold numbers)
     error: str | None = None
+
+    @field_validator("message_ids", mode="before")
+    @classmethod
+    def _ids_as_text(cls, ids: object) -> object:
+        return [str(i) for i in ids] if isinstance(ids, list) else ids
 
 
 class Record(_Strict):
@@ -103,6 +113,12 @@ def read_records(
     return sorted(found, key=lambda r: (r.run_date, r.run_id, _order(r.step), r.started_at))
 
 
+def run_dates(store: Store) -> set[date]:
+    """The run dates that have a record, from the keys alone."""
+    found = (KEY.match(key.removeprefix(f"{LEDGER}/")) for key in store.list(LEDGER))
+    return {date.fromisoformat(m[1]) for m in found if m}
+
+
 def _order(step: str) -> int:
     """The steps of one run in the order they run."""
     return 0 if step.startswith("extract-") else 1 if step == "warehouse" else 2
@@ -124,7 +140,7 @@ def sent_record(store: Store, report_id: str, anchor: date) -> Record | None:
 
 
 def delivered_targets(store: Store, report_id: str, anchor: date) -> set[str]:
-    """The Telegram targets that got the report for the anchor in an earlier run that did not
+    """The message endpoints that got the report for the anchor in an earlier run that did not
     finish (a real run, not `--to`), so a re-run sends only to the others."""
     done = set()
     for record in report_records(store, report_id, anchor):
@@ -133,6 +149,6 @@ def delivered_targets(store: Store, report_id: str, anchor: date) -> set[str]:
         done |= {
             d.target
             for d in record.deliveries
-            if d.channel == "telegram" and d.kind == "report" and d.status == "ok" and d.target
+            if d.channel in MESSAGE_KINDS and d.kind == "report" and d.status == "ok" and d.target
         }
     return done

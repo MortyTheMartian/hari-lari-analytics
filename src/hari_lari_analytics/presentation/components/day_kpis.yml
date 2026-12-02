@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: day_kpis
+title: The day
+description: >-
+  The four KPI cards of the daily report: net sales, orders, average order value and items sold
+  of the day, against the same weekday a week earlier, with the sentences of what moved net
+  sales and the AOV.
+params: { period: L1D }
+query:
+  model: fct_sales_lines
+  metrics: [net_sales, orders, aov, items_sold]
+  window: $period
+  compare: prior
+facet: { by: metric, layout: grid(1x4) }
+visual: { type: kpi_card }
+insights_from: [net_sales_drivers, aov_drivers]

@@ -307,25 +307,72 @@ def test_components_are_checked_on_the_reference_date():
         assert check_calendar().anchor == date(2027, 3, 1)
 
 
-# ---- the Telegram targets of the reports (plan 8.5) --------------------------------
-def test_the_telegram_targets_name_secrets_not_chat_ids():
+# ---- the endpoints and audiences of the reports (plan t21, D32) --------------------
+def test_the_endpoints_name_secrets_not_addresses():
     p = project()
-    assert p.telegram_targets == {
-        "group": "telegram-chat-id",
-        "admin": "telegram-admin-chat-id",
+    assert {n: (e.kind, e.secret) for n, e in p.endpoints.items()} == {
+        "group": ("telegram", "telegram-chat-id"),
+        "admin": ("telegram", "telegram-admin-chat-id"),
+        "drive": ("drive", "drive-folder-id"),
     }
-    assert p.telegram_env("group") == "TELEGRAM_CHAT_ID"
-    assert p.telegram_env("admin") == "TELEGRAM_ADMIN_CHAT_ID"
+    assert p.endpoints["group"].env == "TELEGRAM_CHAT_ID"
+    assert p.endpoints["admin"].env == "TELEGRAM_ADMIN_CHAT_ID"
+    assert p.endpoints["drive"].env == "DRIVE_FOLDER_ID"
+
+
+def test_an_audience_is_a_list_of_endpoints_and_resolves_to_chats_and_a_sink():
+    p = project()
+    assert p.audiences == {
+        "owners": ["group", "drive"],
+        "managers": ["group"],
+        "admin": ["admin"],
+    }
+    assert p.message_endpoints(["owners", "managers"]) == ["group"]  # each endpoint once
+    assert p.message_endpoints(["owners", "admin"]) == ["group", "admin"]
+    assert p.sink_endpoints(["owners", "managers"]) == ["drive"]
+    assert p.sink_endpoints(["managers"]) == []
+    assert p.audience_of("group", ["admin", "managers", "owners"]) == "managers"
+
+
+GROUP = {"telegram": "telegram-chat-id"}
+ADMIN = {"telegram": "telegram-admin-chat-id"}
+DRIVE = {"drive": "drive-folder-id"}
 
 
 @pytest.mark.parametrize(
-    ("targets", "message"),
+    ("changes", "message"),
     [
-        ({"group": "telegram-chat-id"}, "admin is required"),
-        ({"Group": "a", "admin": "b"}, "Group: a target name is snake_case"),
-        ({"admin": "-1001234"}, "-1001234: not a Secret Manager secret name"),
+        ({"endpoints": {"group": GROUP}, "audiences": {"admin": ["group"]}}, None),
+        ({"endpoints": {"Group": GROUP, "admin": ADMIN}}, "Group: an endpoint name is snake_case"),
+        ({"endpoints": {"admin": {"telegram": "-1001234"}}}, "-1001234: not a Secret Manager"),
+        ({"endpoints": {"admin": {"email": "x"}}}, "an endpoint names exactly one kind"),
+        (
+            {"endpoints": {"admin": {"telegram": "a", "drive": "b"}}},
+            "an endpoint names exactly one kind",
+        ),
+        ({"audiences": {"owners": ["admin"]}}, "audiences: admin is required"),
+        ({"audiences": {"admin": ["nobody"]}}, "audiences.admin: no endpoint nobody"),
+        ({"audiences": {"admin": []}}, "audiences.admin: lists no endpoint"),
+        ({"audiences": {"admin": ["admin", "admin"]}}, "audiences.admin: an endpoint is listed"),
+        ({"audiences": {"Admin": ["admin"]}}, "Admin: an audience name is snake_case"),
+        ({"audiences": {"admin": ["drive"]}}, "audiences.admin: needs a message endpoint"),
+        (
+            {
+                "endpoints": {"admin": ADMIN, "d1": DRIVE, "d2": {"drive": "other-folder-id"}},
+                "audiences": {"admin": ["admin", "d1", "d2"]},
+            },
+            "audiences.admin: at most one sink",
+        ),
     ],
 )
-def test_bad_telegram_targets_are_refused(targets, message):
+def test_bad_endpoints_and_audiences_are_refused(changes, message):
+    if message is None:  # the smallest valid file: one chat, and only the admin audience
+        assert make(**changes).message_endpoints(["admin"]) == ["group"]
+        return
     with pytest.raises(ProjectError, match=message):
-        make(telegram_targets=targets)
+        make(**changes)
+
+
+def test_telegram_targets_is_refused_with_a_hint():
+    with pytest.raises(ProjectError, match="telegram_targets: replaced by `endpoints`"):
+        make(telegram_targets={"group": "telegram-chat-id", "admin": "telegram-admin-chat-id"})

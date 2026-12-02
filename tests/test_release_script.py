@@ -46,7 +46,7 @@ fi
 exit 0
 """
 
-TICK = {"job": "hari-lari-tick", "cron": "0 4,6 * * *", "timezone": "Asia/Makassar",
+TICK = {"job": "hari-lari-tick", "cron": "0 4,5,6 * * *", "timezone": "Asia/Makassar",
         "args": ["tick", "--scheduler"]}  # fmt: skip
 
 WEEKLY_SCHEDULE = [{
@@ -290,13 +290,13 @@ def test_an_image_with_the_tick_gets_the_one_tick_job_and_the_report_jobs_go(rel
     assert scheduler_calls(release) == [
         "scheduler jobs list --location asia-southeast2 --format value(name)",
         "scheduler jobs create http hari-lari-tick --location asia-southeast2 "
-        f"--schedule 0 4,6 * * * --time-zone Asia/Makassar --uri {RUN_URI} --http-method POST "
+        f"--schedule 0 4,5,6 * * * --time-zone Asia/Makassar --uri {RUN_URI} --http-method POST "
         "--oauth-service-account-email hari-lari-scheduler@hari-lari.iam.gserviceaccount.com "
         f"--message-body {TICK_BODY} --headers Content-Type=application/json",
         "scheduler jobs describe hari-lari-tick --location asia-southeast2 --format value(state)",
         "scheduler jobs delete hari-lari-report-weekly --location asia-southeast2",
     ]
-    assert "scheduler job hari-lari-tick: 0 4,6 * * * Asia/Makassar" in done.stdout
+    assert "scheduler job hari-lari-tick: 0 4,5,6 * * * Asia/Makassar" in done.stdout
 
 
 def test_a_rollback_to_an_image_before_the_tick_brings_its_report_jobs_back(release):

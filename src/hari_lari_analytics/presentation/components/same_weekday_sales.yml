@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: same_weekday_sales
+title: "The last {{ meta.buckets | length }} {{ meta.window.current.end.strftime('%A') }}s"
+description: >-
+  Net sales and orders of the anchor's weekday over the last eight weeks (the last eight
+  Thursdays for a Thursday), with the anchor day highlighted and holidays and closures marked,
+  so one day against one other day is read against its normal range.
+hint: Net sales in IDR, orders below · the day of the report highlighted
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  grain: day
+  metrics: [net_sales, orders]
+  window: L56D  # eight weeks, whatever the report's period
+  compare: none
+transforms: [same_weekday]
+visual:
+  type: bar_trend
+  metric: net_sales
+  line: orders
+  highlight: { last: true }
+  growth: false

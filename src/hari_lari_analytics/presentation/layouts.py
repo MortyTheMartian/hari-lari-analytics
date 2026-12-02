@@ -28,7 +28,7 @@ What the engine does:
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -38,16 +38,50 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hari_lari_analytics.presentation import visuals
 from hari_lari_analytics.presentation.facets import FacetSpec
-from hari_lari_analytics.presentation.visuals import CARD_HEAD, CARD_PAD, Area, base
-from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, H, Theme, W
+from hari_lari_analytics.presentation.visuals import Area, base
+from hari_lari_analytics.presentation.visuals.theme import (
+    A4,
+    DEFAULT_THEME,
+    H,
+    PageSize,
+    Theme,
+    W,
+)
 
 Rect = tuple[float, float, float, float]  # x, y, width, height; fractions of the page
 
 COLUMNS = 12
-LEFT, RIGHT = 0.035, 0.965  # the usable width of a page
-BOTTOM, TOP = 0.07, 0.855  # the usable height: under the header, above the footer
-GAP_X, GAP_Y = 0.0133, 0.02  # between cells
+GAP_INCHES = (0.0133 * W, 0.02 * H)  # between cells, across and down
 FACET_GAP_POINTS = 8  # between the cells of a facet layout (Area.split)
+
+
+@dataclass(frozen=True)
+class Frame:
+    """The usable area of a page (under the header, above the footer) and the gaps between its
+    cells, in fractions of the page."""
+
+    left: float
+    right: float
+    bottom: float
+    top: float
+    gap_x: float
+    gap_y: float
+
+
+def frame(size: PageSize = A4) -> Frame:
+    return Frame(
+        left=size.margin / size.w,
+        right=1 - size.margin / size.w,
+        bottom=size.footer / size.h,
+        top=1 - size.header / size.h,
+        gap_x=GAP_INCHES[0] / size.w,
+        gap_y=GAP_INCHES[1] / size.h,
+    )
+
+
+_A4 = frame(A4)
+LEFT, RIGHT, BOTTOM, TOP = _A4.left, _A4.right, _A4.bottom, _A4.top  # of an A4 page
+GAP_X, GAP_Y = _A4.gap_x, _A4.gap_y
 OVERFLOW_TOLERANCE = 0.003  # of the page: anti-aliasing and the extent of a glyph's box
 
 
@@ -99,22 +133,23 @@ class Placement:
 # --- geometry -------------------------------------------------------------------------------------
 
 
-def _row_heights(grid: GridSpec) -> list[float]:
-    room = (TOP - BOTTOM) - GAP_Y * (len(grid.rows) - 1)
+def _row_heights(grid: GridSpec, f: Frame) -> list[float]:
+    room = (f.top - f.bottom) - f.gap_y * (len(grid.rows) - 1)
     parts = sum(grid.rows)
     return [room * r / parts for r in grid.rows]
 
 
-def slot_rect(grid: GridSpec, slot: SlotSpec) -> Rect:
+def slot_rect(grid: GridSpec, slot: SlotSpec, size: PageSize = A4) -> Rect:
     """The rectangle of a slot, in fractions of the page."""
-    col_w = ((RIGHT - LEFT) - GAP_X * (COLUMNS - 1)) / COLUMNS
-    x = LEFT + (slot.col - 1) * (col_w + GAP_X)
-    w = slot.span * col_w + (slot.span - 1) * GAP_X
-    heights = _row_heights(grid)
+    f = frame(size)
+    col_w = ((f.right - f.left) - f.gap_x * (COLUMNS - 1)) / COLUMNS
+    x = f.left + (slot.col - 1) * (col_w + f.gap_x)
+    w = slot.span * col_w + (slot.span - 1) * f.gap_x
+    heights = _row_heights(grid, f)
     first, last = slot.row - 1, slot.row - 1 + slot.height - 1
     last = min(last, len(heights) - 1)
-    top = TOP - sum(heights[:first]) - first * GAP_Y
-    h = sum(heights[first : last + 1]) + (last - first) * GAP_Y
+    top = f.top - sum(heights[:first]) - first * f.gap_y
+    h = sum(heights[first : last + 1]) + (last - first) * f.gap_y
     return (x, top - h, w, h)
 
 
@@ -145,24 +180,45 @@ def check_slots(grid: GridSpec, slots: Sequence[SlotSpec], where: str = "page") 
         raise LayoutError("\n".join(problems))
 
 
-def place(grid: GridSpec, slots: Sequence[SlotSpec], where: str = "page") -> list[Placement]:
+def place(
+    grid: GridSpec, slots: Sequence[SlotSpec], where: str = "page", size: PageSize = A4
+) -> list[Placement]:
     """The slots with their rectangles, after `check_slots`."""
     check_slots(grid, slots, where)
-    return [Placement(s, slot_rect(grid, s)) for s in slots]
+    return [Placement(s, slot_rect(grid, s, size)) for s in slots]
+
+
+def shrink_rows(
+    grid: GridSpec, slots: Sequence[SlotSpec], slack: Sequence[float], size: PageSize
+) -> tuple[GridSpec, PageSize]:
+    """The grid and the page of a page that fits its content: a row gives up the room (inches)
+    that every slot ending in it leaves empty at its foot (`slack`, one per slot), unless a
+    slot runs on below it. The rows of the new grid are in inches, and the page as much
+    shorter as they are."""
+    heights = [h * size.h for h in _row_heights(grid, frame(size))]
+    cuts = []
+    for row in range(1, len(heights) + 1):
+        ending = [k for s, k in zip(slots, slack, strict=True) if s.row + s.height - 1 == row]
+        running_on = any(s.row <= row < s.row + s.height - 1 for s in slots)
+        cut = 0.0 if running_on or not ending else min(ending)
+        cuts.append(min(max(cut, 0.0), heights[row - 1] * 0.9))
+    rows = [h - c for h, c in zip(heights, cuts, strict=True)]
+    return GridSpec(rows=rows), replace(size, h=size.h - sum(cuts))
 
 
 # --- sizes ----------------------------------------------------------------------------------------
 
 
-def inner_size(rect: Rect, card: bool, hint: bool, foot_lines: int = 0) -> tuple[float, float]:
+def inner_size(
+    rect: Rect, card: bool, hint: bool, foot_lines: int = 0, size: PageSize = A4
+) -> tuple[float, float]:
     """The width and height (fractions of the page) a visual gets inside a slot: the slot
     without its card's padding and head, and without the `foot_lines` lines of sentences a chart
     of a report with `insights: chart` keeps free at its foot."""
-    foot = visuals.foot_points(foot_lines) * visuals.POINT / H if foot_lines else 0
+    foot = visuals.foot_points(foot_lines) * visuals.POINT / size.h if foot_lines else 0
     if not card:
         return rect[2], rect[3] - foot
-    px, py = CARD_PAD
-    head = CARD_HEAD["hint" if hint else "title"]
+    px, py, head = visuals.card_inset((size.w, size.h), hint)
     return rect[2] - 2 * px, rect[3] - head - py - foot
 
 
@@ -185,14 +241,17 @@ def check_size(
     cells: tuple[int, int] = (1, 1),
     where: str = "slot",
     foot_lines: int = 0,
+    size: PageSize = A4,
 ) -> None:
-    """Refuse a slot too small for its visual; each facet cell must reach the `min_size`. A
-    slot with `foot_lines` lines of sentences has that much less room."""
-    min_w, min_h = visuals.get(visual).min_size
-    w, h = inner_size(rect, card, hint, foot_lines)
+    """Refuse a slot too small for its visual; each facet cell must reach the `min_size` (in
+    inches, the same on every page size). A slot with `foot_lines` lines of sentences has that
+    much less room."""
+    a4_w, a4_h = visuals.get(visual).min_size
+    min_w, min_h = a4_w * W / size.w, a4_h * H / size.h
+    w, h = inner_size(rect, card, hint, foot_lines, size)
     rows, cols = cells
-    gx = (FACET_GAP_POINTS / 72) / W * (cols - 1)
-    gy = (FACET_GAP_POINTS / 72) / H * (rows - 1)
+    gx = (FACET_GAP_POINTS / 72) / size.w * (cols - 1)
+    gy = (FACET_GAP_POINTS / 72) / size.h * (rows - 1)
     cell_w, cell_h = (w - gx) / cols, (h - gy) / rows
     if cell_w + 1e-9 < min_w or cell_h + 1e-9 < min_h:
         split = f" in each of {rows * cols} cells" if rows * cols > 1 else ""
@@ -214,17 +273,34 @@ def draw_chrome(
     chips: Sequence[tuple[str, str]] = (),
     note: str = "",
     footer: str = "",
+    size: PageSize = A4,
 ) -> None:
     """The header (kicker, title, chips and an optional note) and the footer of a page, as on
-    today's pages. A chip's style is `fill`, `line` or `muted`."""
+    today's pages; on a page with `chips_below` the chips go under the title, left-aligned. A
+    chip's style is `fill`, `line` or `muted`."""
+    f = frame(size)
     page = Area(fig, (0, 0, 1, 1), theme)
-    page.text(LEFT, 0.935, kicker.upper(), role="kicker", color="accent", weight="semibold")
-    page.text(LEFT, 0.895, title, role="page_title", weight="bold")
-    base.chips(fig, theme.palette, list(chips))
+
+    def down(inches: float) -> float:  # from the top edge
+        return 1 - inches / size.h
+
+    if size.chips_below:
+        kicker_y, title_y, chips_y, note_y = 0.38, 0.7, 0.95, 1.12
+    else:
+        kicker_y, title_y, chips_y, note_y = 0.065 * H, 0.105 * H, 0.088 * H, 0.128 * H
+    page.text(
+        f.left, down(kicker_y), kicker.upper(), role="kicker", color="accent", weight="semibold"
+    )
+    page.text(f.left, down(title_y), title, role="page_title", weight="bold")
+    if size.chips_below:
+        base.chips(fig, theme.palette, list(chips), (f.left + 0.06 / size.w, down(chips_y)), "left")
+    else:
+        base.chips(fig, theme.palette, list(chips), (f.right, down(chips_y)))
     if note:
-        page.text(RIGHT, 0.872, note, role="small", color="muted", ha="right")
+        x, ha = (f.left, "left") if size.chips_below else (f.right, "right")
+        page.text(x, down(note_y), note, role="small", color="muted", ha=ha)
     if footer:
-        page.text(LEFT, 0.025, footer, role="small", color="muted")
+        page.text(f.left, 0.025 * H / size.h, footer, role="small", color="muted")
 
 
 # --- overflow -------------------------------------------------------------------------------------
@@ -291,6 +367,6 @@ def find_overflows(
     return found
 
 
-def new_page(theme: Theme = DEFAULT_THEME) -> Figure:
-    """An empty A4 landscape page in the theme."""
-    return visuals.page(theme)
+def new_page(theme: Theme = DEFAULT_THEME, size: PageSize = A4) -> Figure:
+    """An empty page in the theme, A4 landscape unless `size` says otherwise."""
+    return visuals.page(theme, size)

@@ -16,7 +16,9 @@ import yaml
 from hari_lari_analytics.core.log import JsonLog
 from hari_lari_analytics.core.project import project
 from hari_lari_analytics.core.store import LocalStore
-from hari_lari_analytics.distribution.drive import DriveUploader
+from hari_lari_analytics.distribution.drive import DriveSink
+from hari_lari_analytics.distribution.router import Router
+from hari_lari_analytics.distribution.telegram import TelegramChannel
 from hari_lari_analytics.orchestration import report_cli
 from hari_lari_analytics.orchestration.delivery import (
     RunSettings,
@@ -52,6 +54,7 @@ class Env:
         self.root = tmp_path / "data"
         self.telegram = Telegram(settings.pop("fail_on", None))
         self.drive_session = DriveSession(settings.pop("drive_fails", False))
+        drive_folder = settings.pop("drive_folder_id", "root")
         self.extract_calls = 0
         self.extract_error: Exception | None = None
         self.token_expires_at = "2027-05-11T00:00:00+08:00"
@@ -59,16 +62,15 @@ class Env:
             store=LocalStore(self.root),
             config=settings.pop("config", str(FIXTURES)),
             anchor=settings.pop("anchor", ANCHOR),
-            drive_folder_id=settings.pop("drive_folder_id", "root"),
             **settings,
         )
-        self.services = Services(
-            extract=self._extract,
-            telegram=lambda: self.telegram.client,
-            chat_id=lambda target: {"group": GROUP, "admin": ADMIN}[target],
-            drive=lambda folder: DriveUploader(self.drive_session, folder),
-            now=lambda: NOW,
+        addresses = {"group": GROUP, "admin": ADMIN, "drive": drive_folder}
+        self.router = Router(
+            {"telegram": lambda: TelegramChannel(self.telegram.client)},
+            {"drive": lambda: DriveSink(self.drive_session)},
+            lambda name, endpoint: addresses[name],
         )
+        self.services = Services(extract=self._extract, router=self.router, now=lambda: NOW)
         self.out = io.StringIO()
 
     def _extract(self, out: str) -> RunResult:
@@ -133,7 +135,7 @@ def test_drive_gets_the_listed_files_in_the_folder_of_the_template(env):
 def test_every_step_is_logged_with_its_duration(env):
     env.run()
     done = {e["step"] for e in env.log() if "seconds" in e}
-    steps = {"check", "extract", "warehouse", "model", "report", "upload", "drive", "deliver"}
+    steps = {"check", "extract", "warehouse", "model", "report", "upload", "publish", "deliver"}
     assert steps <= done
     assert env.log()[-1]["step"] == "end"
 
@@ -176,7 +178,7 @@ def test_a_dry_run_sends_nothing_and_writes_under_dry_run(tmp_path):
     assert not (dry / "sent").exists() and not (env.root / "reports").exists()
     said = [e["message"] for e in env.log() if e["step"] == "deliver"]
     assert any("To group: tracer_2026-10-13_overview.png, tracer_2026-10-13.pdf" in m for m in said)
-    assert not any("{{ drive_url }}" in m for m in said)
+    assert not any("{{ files_url }}" in m for m in said)
 
 
 def test_a_dry_run_failure_messages_nobody(tmp_path):
@@ -263,8 +265,8 @@ def test_a_drive_failure_sends_the_text_without_the_link_line(tmp_path):
     env = Env(tmp_path, drive_fails=True)
     assert env.run() == 0
     caption = env.telegram.text(GROUP, "sendPhoto")
-    assert "PDF and Excel lines" not in caption and "drive_url" not in caption
-    assert "step drive failed" in env.telegram.text(ADMIN, "sendMessage")
+    assert "PDF and Excel lines" not in caption and "files_url" not in caption
+    assert "step publish failed" in env.telegram.text(ADMIN, "sendMessage")
     assert (env.root / "sent" / "tracer" / "2026-10-13.json").exists()
 
 
@@ -364,18 +366,26 @@ def test_scheduled_fails_when_one_report_fails(env, monkeypatch):
 # --- the command ----------------------------------------------------------------------------------
 
 
-def test_the_packaged_weekly_report_is_scheduled_on_monday_at_four():
+def test_the_packaged_reports_are_scheduled_the_daily_at_five_and_the_weekly_on_monday_at_four():
     reports = load_reports(COMPONENTS)
-    (row,) = report_cli.schedules(reports)
-    assert row == {
+    daily, weekly = report_cli.schedules(reports)
+    assert daily == {
+        "report": "daily",
+        "cron": "0 5 * * *",
+        "timezone": "Asia/Makassar",
+        "enabled": True,
+        "args": ["run", "--report", "daily"],
+    }
+    assert weekly == {
         "report": "weekly",
         "cron": "0 4 * * 1",
         "timezone": "Asia/Makassar",
         "enabled": True,
         "args": ["run", "--report", "weekly"],
     }
-    drive = reports["weekly"].spec.deliver.drive
-    assert drive.folder == "{{ anchor }} (week {{ anchor_week }})"  # the existing week folders
+    (entry,) = reports["weekly"].spec.deliver.to
+    assert entry.audience == "owners"
+    assert entry.publish.name == "{{ anchor }} (week {{ anchor_week }})"  # the existing folders
 
 
 def test_the_run_command_dry_runs_a_report_on_an_existing_warehouse(warehouse, tmp_path, capsys):

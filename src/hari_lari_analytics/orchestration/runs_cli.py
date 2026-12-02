@@ -33,7 +33,8 @@ def describe(record: Record) -> str:
     if record.force:
         parts.append("--force")
     deliveries = [
-        f"{d.channel}{' ' + d.target if d.target else ''} {d.status}" for d in record.deliveries
+        f"{d.channel}{' ' + d.target if d.target and d.target != d.channel else ''} {d.status}"
+        for d in record.deliveries
     ]
     if deliveries:
         parts.append("→ " + ", ".join(deliveries))

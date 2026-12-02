@@ -15,6 +15,7 @@ from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.presentation import formats
 from hari_lari_analytics.presentation.present import Presentation, Row, present
 from hari_lari_analytics.presentation.visuals import (
+    POINT,
     Area,
     DrawContext,
     Options,
@@ -35,6 +36,7 @@ class TableOptions(Options):
     columns: list[str] | None = None  # the metrics to show, in order; default: all of the query
     bars: list[str] = []  # metrics drawn as bars, with the value written beside them
     deltas: dict[str, Literal["change", "delta"]] = {}  # a change column after the metric
+    delta_bars: list[str] = []  # the difference drawn as a bar around zero, after the change
     prior: list[str] = []  # a prior-value column after the metric
     bold: list[str] = []
     rank: bool = False  # number the rows
@@ -46,9 +48,9 @@ class TableOptions(Options):
 
 
 def _check(options: TableOptions, query, shape, registry) -> None:
-    named = [*options.bars, *options.deltas, *options.prior, *options.bold]
+    named = [*options.bars, *options.deltas, *options.delta_bars, *options.prior, *options.bold]
     need_metrics("table", "columns", options.columns or [], query)
-    for option in ("bars", "deltas", "prior", "bold"):
+    for option in ("bars", "deltas", "delta_bars", "prior", "bold"):
         need_metrics("table", option, list(getattr(options, option)), query)
     if options.columns is not None:
         missing = [m for m in named if m not in options.columns]
@@ -58,9 +60,11 @@ def _check(options: TableOptions, query, shape, registry) -> None:
             )
     if options.deltas:
         need_compare("table", "deltas", query)
+    if options.delta_bars:
+        need_compare("table", "delta_bars", query)
     if options.prior:
         need_compare("table", "prior", query)
-    if options.orientation == "metrics" and options.bars:
+    if options.orientation == "metrics" and (options.bars or options.delta_bars):
         raise VisualError("visual table: bars need a row per group, not orientation: metrics")
 
 
@@ -86,9 +90,7 @@ def _fit_rows(area: Area, rows: list[Row], header_rows: int) -> tuple[list[Row],
     return [*regular[: keep - len(total)], *total], len(rows) - keep
 
 
-def _draw(
-    area: Area, df: pd.DataFrame, defs: list[ColumnDefinition], header_rows: int, fill: bool
-):
+def _draw(area: Area, df: pd.DataFrame, defs: list[ColumnDefinition], header_rows: int, fill: bool):
     n = len(df) + header_rows
     row_h = 1 / n if fill else min(area.points_y(ROW_POINTS), 1 / n)
     ax = area.axes(0, 1 - row_h * n, 1, row_h * n)
@@ -156,6 +158,29 @@ def _table_text(result: Result, options: TableOptions, ctx: DrawContext) -> list
     return lines
 
 
+def _table_height(area: Area, result: Result, options: TableOptions, ctx: DrawContext) -> float:
+    """The rows at their full height; a table that fills its area or leaves rows out needs all
+    of it."""
+    orientation = options.orientation
+    if orientation == "auto":
+        orientation = "metrics" if result.meta.shape == "single" else "groups"
+    pres = present(result)
+    metrics = options.columns or pres.metrics
+    if orientation == "metrics":
+        lines = len(metrics) + 1
+    else:
+        grouped = any(
+            m in options.deltas or m in options.prior or m in options.delta_bars for m in metrics
+        )
+        rows = _rows(result, pres, options)
+        if _fit_rows(area, rows, 1 + grouped)[1]:
+            return area.inches[1]
+        lines = max(len(rows), 1) + 1 + grouped
+    if options.fill:
+        return area.inches[1]
+    return (lines * ROW_POINTS + 4) * POINT
+
+
 @visual(
     "table",
     TableOptions,
@@ -163,6 +188,7 @@ def _table_text(result: Result, options: TableOptions, ctx: DrawContext) -> list
     min_size=(0.25, 0.15),
     check=_check,
     text=_table_text,
+    height=_table_height,
 )
 def table(area: Area, result: Result, options: TableOptions, ctx: DrawContext) -> None:
     """A table: one row per group with bars, deltas, rank and the total row, or one row per
@@ -181,7 +207,9 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
     pres = present(result)
     metrics = options.columns or pres.metrics
     dims = [c for c, col in pres.columns.items() if col.kind == "dimension"]
-    grouped = any(m in options.deltas or m in options.prior for m in metrics)
+    grouped = any(
+        m in options.deltas or m in options.prior or m in options.delta_bars for m in metrics
+    )
     rows, left_out = _fit_rows(area, _rows(result, pres, options), 1 + grouped)
     if not rows:
         area.text(0, 0.5, "No rows", color="muted", va="center")
@@ -210,7 +238,11 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
     for m in metrics:
         col = pres.columns[m]
         label = col.label.upper()
-        group = label if (m in options.deltas or m in options.prior) else None
+        group = (
+            label
+            if (m in options.deltas or m in options.prior or m in options.delta_bars)
+            else None
+        )
         weight = "bold" if m in options.bold else "normal"
         if m in options.bars:
             data[f"bar:{m}"] = []
@@ -257,6 +289,14 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                     textprops={"ha": "right", "weight": "semibold"},
                 )
             )
+        if m in options.delta_bars:
+            data[f"dbar:{m}"] = []
+            deltas = [r[f"{m}_delta"].value for r in rows if r.kind != "total"]
+            vmax = max([abs(v) for v in deltas if v is not None and not pd.isna(v)] or [0])
+            up_is_good = result.meta.metrics[m].up_is_good
+            defs.append(
+                base.change_bar_column(theme.palette, f"dbar:{m}", vmax, 1.3, up_is_good, group)
+            )
 
     def first_label(row: Row, i: int) -> str:
         if row.kind == "total":
@@ -279,6 +319,11 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                 data[f"prior:{m}"].append(row[f"prior_{m}"].text)
             if m in options.deltas:
                 data[f"delta:{m}"].append(row[f"{m}_{options.deltas[m]}"].text)
+            if m in options.delta_bars:
+                value = row[f"{m}_delta"].value
+                data[f"dbar:{m}"].append(
+                    float(0 if value is None or row.kind == "total" else value)
+                )
     df = pd.DataFrame(data)
     t = _draw(area, df, defs, 1 + grouped, options.fill)
 
@@ -290,7 +335,7 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                 t.cells[(i, names.index(f"delta:{m}"))].text.set_color(change_color(theme, cell))
         if row.small:
             for j, name in enumerate(names):
-                if not name.startswith(("bar:", "delta:")):
+                if not name.startswith(("bar:", "delta:", "dbar:")):
                     t.cells[(i, j)].text.set_color(theme.color("muted"))
     for i, row in enumerate(rows):
         if row.kind == "total":

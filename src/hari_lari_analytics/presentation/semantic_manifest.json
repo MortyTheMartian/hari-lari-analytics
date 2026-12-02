@@ -1804,6 +1804,27 @@
       "produces": null
     },
     {
+      "name": "running_total",
+      "description": "Replace each summing metric by its running total over the regular rows in their order (the hours of a day, the days of a window), and its prior by the prior's running total; the changes are recomputed. A row without a prior value adds 0 when the comparison is valid.",
+      "options": [
+        "metrics"
+      ],
+      "shapes": [
+        "rows",
+        "series"
+      ],
+      "produces": null
+    },
+    {
+      "name": "same_weekday",
+      "description": "Keep the days on the weekday of the window's last day: a daily series over eight weeks becomes the last eight Thursdays when the anchor is a Thursday.",
+      "options": [],
+      "shapes": [
+        "series"
+      ],
+      "produces": null
+    },
+    {
       "name": "sort_limit",
       "description": "Sort the rows by a column and keep the first n; `Other` and total rows stay at the end.",
       "options": [
@@ -2015,6 +2036,7 @@
         "bars",
         "bold",
         "columns",
+        "delta_bars",
         "deltas",
         "fill",
         "orientation",
@@ -2340,6 +2362,39 @@
       ]
     },
     {
+      "id": "category_changes",
+      "title": "Categories",
+      "description": "One row per adjusted category, largest first: its net sales, the change against the comparison as a number and as a bar around zero, and the items sold; the categories sold only in the comparison are kept, and the total closes the table.",
+      "hint": "Sorted by net sales{% if meta.compare_ok %} · Δ and bar vs {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1D"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "adjusted_category"
+        ],
+        "metrics": [
+          "net_sales",
+          "items_sold"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "totals": true,
+        "keep_prior_only": true
+      },
+      "transforms": [
+        "sort_limit"
+      ],
+      "facet": null,
+      "visual": "table",
+      "insights": [
+        "movers"
+      ]
+    },
+    {
       "id": "category_contributive_aov",
       "title": "Adjusted categories & contributive AOV",
       "description": "One row per adjusted category with its share of net sales, penetration, category AOV and contributive AOV, the categories sold only in the prior period, and the total, whose contributive AOV is the AOV.",
@@ -2417,6 +2472,35 @@
       "transforms": [],
       "facet": null,
       "visual": "notes_card",
+      "insights": []
+    },
+    {
+      "id": "day_kpis",
+      "title": "The day",
+      "description": "The four KPI cards of the daily report: net sales, orders, average order value and items sold of the day, against the same weekday a week earlier, with the sentences of what moved net sales and the AOV.",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1D"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "metrics": [
+          "net_sales",
+          "orders",
+          "aov",
+          "items_sold"
+        ],
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [],
+      "facet": {
+        "by": "metric",
+        "layout": "grid(1x4)"
+      },
+      "visual": "kpi_card",
       "insights": []
     },
     {
@@ -2566,6 +2650,31 @@
       "transforms": [],
       "facet": null,
       "visual": null,
+      "insights": []
+    },
+    {
+      "id": "net_sales_bridge",
+      "title": "What moved net sales",
+      "description": "The change of net sales against the comparison, split exactly into the effect of the orders and of the AOV (net sales = orders × AOV, LMDI), as a waterfall. No sentences: the bars say it, and the key figures carry the same split as text.",
+      "hint": "IDR · net sales = orders × AOV",
+      "note": null,
+      "params": {
+        "period": "L1D"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [
+        "decompose"
+      ],
+      "facet": null,
+      "visual": "waterfall",
       "insights": []
     },
     {
@@ -2765,6 +2874,39 @@
       "insights": []
     },
     {
+      "id": "sales_through_day",
+      "title": "Net sales through the day",
+      "description": "The running total of net sales hour by hour, from the first to the last hour with a sale, with the comparison's running total as ticks: where the gap between the two days opened.",
+      "hint": "Running total by hour, IDR{% if meta.compare_ok %} · ticks = {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1D"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_orders",
+        "dimensions": [
+          "hour_of_day"
+        ],
+        "metrics": [
+          "net_sales"
+        ],
+        "where": {
+          "counts_as_order": true
+        },
+        "window": "$period",
+        "compare": "prior",
+        "keep_prior_only": true
+      },
+      "transforms": [
+        "fill_domain",
+        "running_total"
+      ],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
+    },
+    {
       "id": "sales_trend",
       "title": "Net sales & orders by {{ meta.grain }}",
       "description": "Net sales per bucket of the period (days for 14 days, weeks for 6 weeks, months for 3 months) with the prior period as ticks and the change against the previous bucket, and the orders as a line below.",
@@ -2794,6 +2936,34 @@
       "insights": [
         "sales_record"
       ]
+    },
+    {
+      "id": "same_weekday_sales",
+      "title": "The last {{ meta.buckets | length }} {{ meta.window.current.end.strftime('%A') }}s",
+      "description": "Net sales and orders of the anchor's weekday over the last eight weeks (the last eight Thursdays for a Thursday), with the anchor day highlighted and holidays and closures marked, so one day against one other day is read against its normal range.",
+      "hint": "Net sales in IDR, orders below · the day of the report highlighted",
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "grain": "day",
+        "metrics": [
+          "net_sales",
+          "orders"
+        ],
+        "window": "L56D",
+        "compare": "none"
+      },
+      "transforms": [
+        "same_weekday"
+      ],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
     },
     {
       "id": "stock_alert",
@@ -2944,7 +3114,8 @@
       "outputs": {
         "pdf": true,
         "png": [],
-        "telegram": [],
+        "photo": [],
+        "text": [],
         "xlsx": []
       },
       "pages": [
@@ -2961,6 +3132,52 @@
       ]
     },
     {
+      "id": "daily",
+      "title": "Daily report",
+      "description": "The daily report (plan t46): the day before against the same weekday a week earlier, on two phone pages, one column each, sent one under the other as one photo. The day: the key figures, the day among the last eight same weekdays, the running total by hour and the payments. What moved: the categories, the orders and AOV behind net sales, the discounts and the data notes.",
+      "params": {
+        "period": "L1D"
+      },
+      "schedule": {
+        "cron": "0 5 * * *",
+        "enabled": true
+      },
+      "outputs": {
+        "pdf": true,
+        "png": [],
+        "photo": [
+          "day",
+          "moved"
+        ],
+        "text": [
+          "daily_caption"
+        ],
+        "xlsx": []
+      },
+      "pages": [
+        {
+          "id": "day",
+          "title": "{{ anchor.strftime('%A %d %b %Y') }}",
+          "components": [
+            "day_kpis",
+            "payment_types",
+            "sales_through_day",
+            "same_weekday_sales"
+          ]
+        },
+        {
+          "id": "moved",
+          "title": "What moved",
+          "components": [
+            "category_changes",
+            "data_notes",
+            "discount_codes",
+            "net_sales_bridge"
+          ]
+        }
+      ]
+    },
+    {
       "id": "stock_alert",
       "title": "Stock alert",
       "description": "The stock-tracked item-variants at or below their alert-at quantity, as Moka counted them when the data was extracted.",
@@ -2971,7 +3188,8 @@
         "png": [
           "stock"
         ],
-        "telegram": [
+        "photo": [],
+        "text": [
           "stock_text"
         ],
         "xlsx": []
@@ -2991,7 +3209,7 @@
     {
       "id": "weekly",
       "title": "Sales report",
-      "description": "The weekly sales report: the cover with the full history and the three periods, then per period (14 days, 6 weeks, 3 months) the overview, the categories and the items, hours and payments. Sent to the group every Monday at 04:00 for the week that ended on Sunday.",
+      "description": "The weekly sales report: the cover with the full history and the three periods, then per period (14 days, 6 weeks, 3 months) the overview, the categories and the items, hours and payments. Sent to the owners every Monday at 04:00 for the week that ended on Sunday.",
       "params": {},
       "schedule": {
         "cron": "0 4 * * 1",
@@ -3002,7 +3220,8 @@
         "png": [
           "cover"
         ],
-        "telegram": [
+        "photo": [],
+        "text": [
           "weekly_caption"
         ],
         "xlsx": [

@@ -920,14 +920,24 @@
       "additionalProperties": false,
       "properties": {
         "top": {
-          "minimum": 1,
-          "title": "Top",
-          "type": "integer"
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top"
+        },
+        "last": {
+          "default": false,
+          "title": "Last",
+          "type": "boolean"
         }
       },
-      "required": [
-        "top"
-      ],
       "title": "Highlight",
       "type": "object"
     }
@@ -1045,6 +1055,8 @@
               "per_trading_day",
               "pivot",
               "rank",
+              "running_total",
+              "same_weekday",
               "sort_limit",
               "suppress_small_n"
             ],
@@ -1560,6 +1572,68 @@
             },
             "required": [
               "rank"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Replace each summing metric by its running total over the regular rows in their order",
+            "properties": {
+              "running_total": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "metrics": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "title": "Metrics"
+                      }
+                    },
+                    "title": "RunningTotalOptions",
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "running_total"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Keep the days on the weekday of the window's last day: a daily series over eight weeks",
+            "properties": {
+              "same_weekday": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {},
+                    "title": "NoOptions",
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "same_weekday"
             ],
             "additionalProperties": false
           },
@@ -2528,6 +2602,23 @@
                       "default": {},
                       "title": "Deltas",
                       "type": "object"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "delta_bars": {
+                  "anyOf": [
+                    {
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Delta Bars",
+                      "type": "array"
                     },
                     {
                       "type": "string",

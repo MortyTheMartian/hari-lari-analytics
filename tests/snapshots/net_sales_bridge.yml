@@ -1,0 +1,14 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: net_sales_bridge
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: decomposition
+  csv: |
+    level,metric,label,sign,status,prior,current,delta,change,effect,share_of_change,is_total,n_orders,prior_n_orders
+    1,orders,Orders,1,undefined,0,1,1,,,,False,1,0
+    1,aov,Avg Order Value,1,undefined,,15000,,,,,False,1,0
+    0,net_sales,Net Sales,1,,0,15000,15000,,15000,1,True,1,0

@@ -6,12 +6,13 @@ from __future__ import annotations
 import numpy as np
 from matplotlib.colors import to_rgba
 from matplotlib.ticker import FuncFormatter
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.presentation import formats
 from hari_lari_analytics.presentation.present import Presentation, Row, present
 from hari_lari_analytics.presentation.visuals import (
+    POINT,
     Area,
     DrawContext,
     Options,
@@ -41,7 +42,14 @@ LEGEND_POINTS = 12  # the legend line at the bottom of a chart
 
 
 class Highlight(Options):
-    top: int = Field(ge=1)  # the n largest values in the highlight colour
+    top: int | None = Field(default=None, ge=1)  # the n largest values in the highlight colour
+    last: bool = False  # the last bar, such as the anchor day in a row of same weekdays
+
+    @model_validator(mode="after")
+    def _top_or_last(self) -> Highlight:
+        if self.top is None and not self.last:
+            raise ValueError("highlight needs top or last")
+        return self
 
 
 def _style(ax, area: Area, grid: str | None = "y") -> None:
@@ -71,7 +79,10 @@ def _highlighted(values: list[float], highlight: Highlight | None) -> set[int]:
     if highlight is None:
         return set()
     order = sorted(range(len(values)), key=lambda i: values[i], reverse=True)
-    return set(order[: highlight.top])
+    chosen = set(order[: highlight.top or 0])
+    if highlight.last and values:
+        chosen.add(len(values) - 1)
+    return chosen
 
 
 def _small_entry(rows: list[Row]) -> list[tuple[str, str, str]]:
@@ -391,12 +402,24 @@ def _stacked_check(options: StackedShareBarOptions, query, shape, registry) -> N
         )
 
 
+def _stacked_height(
+    area: Area, result: Result, options: StackedShareBarOptions, ctx: DrawContext
+) -> float:
+    """The bar, the gap under it and the legend lines, as `stacked_share_bar` draws them."""
+    body, label = area.theme.size("body"), area.theme.size("label")
+    count = len(_rows(result, present(result)))
+    lines = -(-count // (2 if count > 2 else max(count, 1)))
+    last = body * 1.5 + label * 1.4 if options.details else body * 1.4
+    return (16 + 14 + (lines - 1) * body * 3.6 + last + 4) * POINT
+
+
 @visual(
     "stacked_share_bar",
     StackedShareBarOptions,
     accepts=("rows",),
     min_size=(0.25, 0.12),
     check=_stacked_check,
+    height=_stacked_height,
 )
 def stacked_share_bar(
     area: Area, result: Result, options: StackedShareBarOptions, ctx: DrawContext

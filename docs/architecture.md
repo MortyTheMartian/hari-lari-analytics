@@ -3,7 +3,8 @@
 Status: the modules below are the code, as of phase A (platform plan, task t7, 27 Nov 2026).
 Phases B to G still build the stored warehouse, the daily tick, audiences and the rest; the
 design of phase B (storage, manifest, tick, due rule, failure policy, ledger) was agreed on
-27 Nov 2026 (t10, D26 to D31). The
+27 Nov 2026 (t10, D26 to D31), the design of phase C (audiences, channels, sinks) on
+30 Nov 2026 (t20, D32 to D34). The
 reporting framework (models, semantic layer, compiler, transforms, components, visuals, reports)
 is designed in [components.md](components.md); the decisions are in [decisions.md](decisions.md).
 
@@ -115,6 +116,7 @@ warehouse/latest.json              the newest good build
 reports/<report>/<anchor>/         PDF, PNG, XLSX, text, bundle.json
 reports/index.json                 every report and anchor, for the frontend
 runs/<date>/<run id>-<step>.json   the run ledger
+alerts/<key>.json                  when each admin alert was last sent (its de-duplication, t22)
 config/                            private business config (aliases, groups, margins, targets, staff costs)
 ```
 
@@ -200,7 +202,7 @@ fields; what only one source knows goes under `source_info`.
 - **A run whose checks fail writes no manifest**, so it never lands; the ledger records the
   failure. `checks.warnings` land with the run and reach the data notes as today.
 - **`source_info`** holds what one source alone knows. The Moka token's expiry stays there; the
-  tick reads it for the reminder until the alerts take it over (t22).
+  extract step reads it for the token reminder of the alerts (t22).
 
 The manifest of 25 Nov 2026 has `run_at`, `since`, `until`, `row_counts`, `first_sale`,
 `last_sale`, `http_calls`, `duration_seconds`, the token fields, `errors` and `warnings`; t12
@@ -258,7 +260,7 @@ two sources reads a cross-source mart.
 
 ## A day
 
-At 04:00 WITA (D27), Cloud Scheduler starts the job `hari-lari-pipeline tick` (D22), so the
+From 04:00 WITA (D27), Cloud Scheduler starts the job `hari-lari-pipeline tick` (D22), so the
 weekly report keeps its hour. The tick's run date is the local date it started on. It:
 
 1. extracts each source that has no landing run for the run date yet, one after the other;
@@ -275,12 +277,13 @@ that already landed, rebuilds the warehouse only when a landing run changed, and
 that was already sent. Re-running a day is therefore safe: run the tick again, without
 `--force`.
 
-**The retry tick** (D27): the same scheduler job fires at 04:00 and 06:00 (`0 4,6 * * *`). The
-06:00 tick does only what the 04:00 tick left undone, which on a good day is nothing (one ledger
+**The retry ticks** (D27, D35): the same scheduler job fires at 04:00, 05:00 and 06:00
+(`0 4,5,6 * * *`; D27 had 04:00 and 06:00, the 05:00 tick came with the daily report). A later
+tick does only what the earlier ones left undone, which on a good day is nothing (one ledger
 read, well under a minute of Cloud Run). It is still one scheduler job, so no free job is used
-up. The tick times are listed once, in `project.yml` (`tick: { times: ["04:00", "06:00"] }`):
-`deploy/` builds the scheduler's cron from them, and a tick knows from them whether it is the
-last of the day.
+up: the daily report did not need a job of its own. The tick times are listed once, in
+`project.yml` (`tick: { times: ["04:00", "05:00", "06:00"] }`): `deploy/` builds the scheduler's
+cron from them, and a tick knows from them whether it is the last of the day.
 
 - **Built in t16** (`orchestration/tick.py`, `hari-lari-pipeline tick`): as above. The tick
   rebuilds the warehouse when a landing run, a config file or the image changed. Cloud Run
@@ -294,12 +297,17 @@ last of the day.
 
 A report with a `schedule` is due on a date when the day-of-month, month and day-of-week fields
 of its cron match that date in the project time zone (standard cron: when both day fields are
-restricted, either may match). Minute and hour are not read: the tick decides the time. The
-anchor is computed from the due date as today (`anchor: yesterday` is the day before the due
-date). `enabled: false` keeps a report off the tick (D28).
+restricted, either may match). The anchor is computed from the due date as today
+(`anchor: yesterday` is the day before the due date). `enabled: false` keeps a report off the
+tick (D28).
 
 - **Hour and minute** must each be a single number, or the loader refuses the report:
-  `0 */6 * * *` would promise times that never happen.
+  `0 */6 * * *` would promise times that never happen. They say when on a due day (D35): the
+  report runs on the first tick at or after that time, and on the later ticks as its retries.
+  The weekly report (`0 4 * * 1`) is attempted at 04:00, 05:00 and 06:00; the daily report
+  (`0 5 * * *`) at 05:00 and 06:00. A time before the first tick means the first tick; a time
+  after the last tick is refused, since that report would never run. A run by hand
+  (`--date`, `--only`, no `--scheduler`) does not read the time.
 - **The per-report `timezone` key goes**, refused with a hint, because the one tick runs in the
   project time zone.
 - **No catch-up.** A report is sent only by the ticks of its due date. One that did not go out
@@ -327,11 +335,12 @@ D30:
 
 - **A source that fails** (an HTTP error after the client's retries, a timeout, a failed check)
   does not land; the other sources still land. The admin gets one alert per failure and tick:
-  at 04:00 it says that the 06:00 tick retries, at 06:00 that this was the last try.
+  at 04:00 it says that the 05:00 tick retries, at 05:00 that the 06:00 tick does, at 06:00 that
+  this was the last try.
 - **The warehouse is built anyway**, from the newest good landing run of each source; its run
   context records the landing date of each source.
 - **A due report runs only when every source it needs landed on the run date.** Otherwise it is
-  `skipped` with the reason, and the 06:00 tick tries again. Reports that do not need the failed
+  `skipped` with the reason, and the next tick tries again. Reports that do not need the failed
   source run as usual. There is no fallback to an older landing run: the weekly report on
   Sunday's run would miss Sunday.
 - **A data test of severity error fails the warehouse build:** no report runs, the admin gets
@@ -344,8 +353,8 @@ D30:
   scheduled tick sends this notice: a run by hand, a dry run and a run with `--to` do not; a report whose `deliver.when` held no condition
   (`quiet`) is not missing.
 - **A good day sends no message**; the ledger shows it (`hari-lari-runs list`). A tick that never
-  starts cannot alert about itself; the freshness alert of t22 catches it on the next day that
-  runs.
+  starts cannot alert about itself; the next tick that runs announces the days without a ledger
+  record or a landing, with the reports due then and not sent (t22, "Alerts and notices").
 
 ## The run ledger
 
@@ -375,7 +384,7 @@ sends only to the targets that did not get the report.
   "started_at": "2026-11-30T04:02:31+08:00",
   "finished_at": "2026-11-30T04:03:12+08:00",
   "seconds": 41.3,
-  "seconds_by_phase": { "build": 30.2, "upload": 2.1, "drive": 4.0, "deliver": 5.0 },
+  "seconds_by_phase": { "build": 30.2, "upload": 2.1, "publish": 4.0, "deliver": 5.0 },
   "inputs": {
     "landing": { "moka": "2026-11-30" },
     "warehouse": "2026-11-30",
@@ -385,8 +394,8 @@ sends only to the targets that did not get the report.
   },
   "outputs": ["reports/weekly/2026-11-29/weekly.pdf", "reports/weekly/2026-11-29/bundle.json"],
   "deliveries": [
-    { "channel": "drive", "status": "ok", "folder": "2026-11-29 (week 48)", "url": "https://drive.google.com/..." },
-    { "channel": "telegram", "target": "group", "status": "ok", "message_ids": [812, 813] }
+    { "channel": "drive", "target": "drive", "audience": "owners", "status": "ok", "folder": "2026-11-29 (week 48)", "url": "https://drive.google.com/..." },
+    { "channel": "telegram", "target": "group", "audience": "owners", "status": "ok", "message_ids": ["812", "813"] }
   ],
   "warnings": ["data check: ..."],
   "error": null
@@ -416,15 +425,368 @@ sends only to the targets that did not get the report.
 
 ## Delivery
 
-From phase C (t20, t21) a report names audiences (owners, managers, admin) in its `deliver`; each
-audience in `project.yml` is a list of channel endpoints (a Telegram chat secret, a Drive
-folder). `orchestration` turns a report's outputs into `distribution`'s channel-neutral message
-(text, one image, documents, links), and `distribution` sends it to each endpoint. Ops alerts
-go only to the admin audience, through `orchestration`, one message per alert key and tick
-(t22). The one exception is the plain notice that a report is late, which goes to the
-report's own audiences (D30). Until phase C the named Telegram targets of D14 apply.
+Status: the design of phase C, agreed by the owner on 30 Nov 2026 (plan task t20, D32 to D34).
+The channels are built (t21, below, "Built in t21"), and so is the alerts module with its keys
+and de-duplication (t22, "Alerts and notices"). Until t21 is released, the live image still
+has the named Telegram targets of D14 and `deliver: { telegram, drive }`.
 
-Cloud Storage is the archive; Drive is a publishing sink only.
+A report says who reads it; `project.yml` says how each reader is reached; `distribution` does
+the reaching. A new chat, a new audience or, later, email is config plus at most one channel
+module, and never touches the report engine. Cloud Storage stays the archive; Drive is a
+publishing sink only.
+
+| Term | What it is | Where it is defined |
+| --- | --- | --- |
+| Endpoint | one named address of one kind: a Telegram chat, a Drive folder | `project.yml` `endpoints` |
+| Channel | a kind of endpoint that receives messages: Telegram, later email (t23) | `distribution` |
+| Sink | a kind of endpoint that receives files and returns a link: Drive | `distribution` |
+| Audience | a named group of readers, as a list of endpoints | `project.yml` `audiences` |
+| Message | what a channel sends: text, at most one image, documents, links | `distribution` |
+
+### Endpoints and audiences in `project.yml`
+
+`telegram_targets` is replaced by two keys:
+
+```yaml
+# Where reports and alerts go. An endpoint is one chat or one folder; its address (a chat id, a
+# folder id) is never written here. It is read from the environment variable named after the
+# secret, upper case with `_` for `-` (`telegram-chat-id` is TELEGRAM_CHAT_ID).
+endpoints:
+  group: { telegram: telegram-chat-id }        # the owners' and managers' group
+  admin: { telegram: telegram-admin-chat-id }
+  drive: { drive: drive-folder-id }            # the week folders, shared with the owners' Google accounts
+
+# Who reads. A report delivers to audiences, never to endpoints. `admin` is required and needs a
+# message endpoint: alerts and notices go there.
+audiences:
+  owners: [group, drive]
+  managers: [group]
+  admin: [admin]
+```
+
+- **An endpoint** names exactly one kind (`telegram`, `drive`, later `email`) and the secret
+  that holds its address, by D14's naming rule. The Drive folder keeps today's
+  `DRIVE_FOLDER_ID`, a plain environment variable of the job (locally in `.env`): a folder id
+  is not a secret, because the folder opens only for the Google accounts it is shared with, so
+  no new Secret Manager secret is billed.
+- **Credentials belong to the kind**, not the endpoint: one bot token for every Telegram
+  endpoint, one Google OAuth client and refresh token for Drive, as today.
+- **An audience** lists endpoints, at most one of them a sink, so a link in a text has one
+  meaning. An endpoint may be in several audiences.
+- **The names `group` and `admin` stay**: they are the Telegram targets of today, so the ledger
+  records written before phase C still say which chats got a report, and a re-run after the
+  cut-over does not send to a chat twice.
+- The loader stays strict: `telegram_targets` is refused with a hint to `endpoints` and
+  `audiences`. `deploy/setup.sh` builds the job's `--set-secrets` from the Telegram endpoints,
+  as it does from `telegram_targets` today. A new chat is still no code: a secret
+  (`deploy/setup.sh telegram-chat`), one endpoint line, an audience entry and a release.
+
+### A report's `deliver`
+
+The weekly report in the new form (only the keys that change; pages and the rest stay):
+
+```yaml
+outputs:
+  pdf: true
+  png: [cover]
+  text: [weekly_caption]                 # was `telegram:`
+  xlsx: [lines_export]
+text_blocks:
+  weekly_caption:
+    - text: "Hari Lari weekly sales report\nWeek {{ anchor_week }} · {{ anchor | days_ending(7) }}"
+    - component: week_kpis
+    - text: "Change vs previous week ({{ anchor | days_ending(7, before=7) }})"
+    - component: last_sale
+    - text: "PDF and Excel lines: {{ files_url }}"   # was {{ drive_url }}
+deliver:
+  to:
+    - audience: owners
+      image: cover
+      documents: [pdf]
+      text: weekly_caption
+      publish: { name: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
+```
+
+Today's form, for comparison:
+
+```yaml
+deliver:
+  drive: { folder: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
+  telegram:
+    - { to: group, photo: cover, document: pdf, text: weekly_caption }
+```
+
+The group gets the same cover, caption and PDF as today, and Drive the same folder and files.
+
+The stock alert, once t19 schedules it (the audience is the one the owner names in t19):
+
+```yaml
+schedule: { cron: "0 4 * * *" }
+outputs: { pdf: true, png: [stock], text: [stock_text] }
+deliver:
+  when: [{ rows: stock_alert }]
+  to:
+    - { audience: managers, image: stock, text: stock_text }
+```
+
+- **`deliver.when`** keeps today's meaning: without it a report is always delivered; with it,
+  only when one of its conditions holds, else the report is `quiet` and nothing is sent.
+- **`deliver.to`** is a list of messages. Each entry names an `audience` (one name or a list;
+  the endpoints of all of them, each once) and what to send: `text` (a block of `outputs.text`),
+  `image` (a page of `outputs.png`), `documents` (outputs: `pdf`, `xlsx`); at least one of them.
+- **`publish`** says what the sinks of the entry's audiences publish: `name` is a template with
+  the variables of a text line, `files` are outputs (`pdf`, `xlsx`, `json`). An entry with
+  `publish` whose audiences have no sink is refused, so files are never silently not published.
+- **`{{ files_url }}`** in a text is the link the audience's sink returned. A line that uses it
+  is left out when the audience has no sink or the upload failed, which is today's rule for a
+  failed upload.
+- **One message per chat and report.** Two entries that reach the same message endpoint (for
+  example `owners` and `managers` in separate entries, both holding `group`) are refused with
+  the endpoint named: which of the two should go would be a guess. One entry with
+  `audience: [owners, managers]` sends the group one message.
+- **No channel names in a report.** `deliver.telegram`, `deliver.drive`, `outputs.telegram` and
+  `{{ drive_url }}` are refused with a hint to their new form. The text files a build writes
+  keep their names (`weekly_caption.txt`).
+- The report checks move with it: every audience exists, `image` is a page of `outputs.png`,
+  `documents` and `publish.files` are outputs, `text` is a block of `outputs.text`, and a text
+  block fits the strictest message that sends it (below).
+
+### The message, channels and sinks
+
+`distribution` imports only `core`, and knows nothing about reports:
+
+```python
+@dataclass(frozen=True)
+class Message:
+    text: str = ""                       # plain text; may hold link placeholders
+    image: Path | None = None            # at most one
+    documents: tuple[Path, ...] = ()
+    links: Mapping[str, str] = {}        # placeholder -> URL, from the sinks
+
+class Channel(Protocol):                 # receives messages: Telegram, later email
+    def send(self, address: str, message: Message) -> list[str]: ...  # the provider's message ids
+
+class Sink(Protocol):                    # receives files, returns a link: Drive
+    def publish(self, address: str, name: str, files: Sequence[Path]) -> str: ...
+```
+
+- **`distribution`** resolves an audience to its endpoints, reads each address from its
+  variable, fills the placeholders of a text from `links` and leaves out a line whose link is
+  missing. `orchestration` turns a report's outputs into messages.
+- **Telegram** sends a message as today: the image with the text as its caption, then each
+  document; without an image, the first document with the caption, then the others; text alone
+  as a message. Text with an image or a document may have 1,024 characters (a caption), text
+  alone 4,096. The report check measures a block against the message that sends it, with
+  `{{ files_url }}` counting as 100 characters, as today; Telegram is the strictest channel, so
+  email (t23) changes nothing there.
+- **Drive** `publish(folder id, name, files)` is today's `upload_week`: a folder `name` inside
+  the endpoint's folder, files replaced by name, and the link to that folder.
+
+### The order of a delivery
+
+For a report whose `when` holds, `orchestration`:
+
+1. resolves the audiences of every entry to endpoints;
+2. publishes to every sink of those audiences first, once per sink and name. A failed upload
+   is a warning and an admin notice, and the messages go without the link, as today. A re-run
+   publishes again (it replaces files by name), so the link is there for the chats still due;
+3. sends every message endpoint its entry's message, with the links of its audience's sink,
+   and skips the endpoints the ledger shows got the report in an earlier run;
+4. records every endpoint as a delivery of the report's ledger record.
+
+Every message endpoint is tried even when one fails. A report with a failed message endpoint
+ends `failed` and alerts the admin; the re-run sends only to the endpoints that missed it.
+Today the deliver step stops at the first failed chat.
+
+`--to <audience>` (today `--to <target>`) sends every message to that audience's message
+endpoints instead, and is not recorded as sent. The sinks of the report's own audiences still
+publish, so the preview shows the real link. `--to admin` keeps working as the runbook says.
+
+### Alerts and notices
+
+Ops alerts, the token reminder and the other admin notices are text-only messages to the
+`admin` audience, sent by `orchestration` through the same channels and never to a sink. The
+late notice of D30 is a text-only message to the message endpoints of the report's own
+audiences that did not get the report.
+
+Built in t22: every admin message goes through one module, `orchestration/alerts.py`
+(`Alerts.send`); the texts and the scrubbing stay in `distribution/notices.py`. An alert has a
+**key**, the ledger step and what happened to it, and a **scope**, when it may go again; it is
+sent once per key and scope.
+
+| Key | When | Scope |
+| --- | --- | --- |
+| `extract-<source>.failed` | a source did not land (HTTP error, timeout, a failed source check) | tick |
+| `warehouse.failed` | the build failed: a missing config file, or a data check of severity error (the alert lists the failing checks and rows) | tick |
+| `report-<id>.failed` | a step of a report failed (`model`, `report`, `upload`, `deliver`) | tick |
+| `<step>.<phase>` | a step's notice that does not fail it: `report-<id>.publish`, `.marker`, `.index`, `.ledger` | tick |
+| `extract-<source>.token` | the source's token expires within 45 days (`source_info.token_expires_at`) | week; day in the last 7 days |
+| `extract-<source>.stale` | the newest record of the source's newest landing (`latest_at`, else the end of the run) is more than `alerts.stale_after_days` (project.yml, 2) days before the run date | day |
+| `tick.missed` | days before this one with no ledger record and no landing (at most a week back), with the reports due then and not sent and the command for each | day |
+| `report-<id>.late` | the last tick ended and a due report is still not sent (the admin's half of D30's late notice) | day |
+
+- **The tick scope** is the run date and the scheduled tick the run belongs to (project.yml
+  `tick.times`; a run belongs to the latest time it started at most 15 minutes before):
+  `2026-11-30 04:00`. Cloud Run's retry of a failed 04:00 tick therefore stays silent, while
+  the 05:00 tick alerts again, as does the 06:00 one, which ends with "This was the last tick
+  today." instead of "The 06:00 tick tries again." A failure alert of a report in a tick names the retry too. A run by
+  hand is its own scope (`run <run id>`), so each one alerts.
+- **The record** of a key is `alerts/<key>.json` under the data root: its last 20 scopes, the
+  run and the text of the last send. An alert that did not reach every admin chat is not
+  recorded, so the next run sends it again. A dry run sends and records nothing; the log shows
+  what would have gone out (`dry run: no alert <key>`).
+- **The token reminder** used to go with every extraction; on the daily tick that would be a
+  message a day for 45 days, so it goes once a week (the ISO week), as with the weekly job.
+- **A missed tick** is read from the keys of the ledger and the landing dates, not from the
+  records, so the check costs two listings. A day on which something ran by hand counts as
+  run. A new data root, with no earlier day, misses nothing.
+- **A stale source** is checked after the extraction, whether it landed or not: Moka lands
+  every day but may hold no new sale (the till stopped syncing, the café was closed), and a
+  source that keeps failing gets older each day. One closed day stays below the threshold.
+
+### The ledger
+
+`Delivery` gains `audience`. `target` is the endpoint name for channels and sinks alike (today
+Drive has none), and `channel` the endpoint's kind (`telegram`, `drive`, later `email`).
+"Already delivered" stays per endpoint name, so the records of today (`group`, `admin`) keep
+counting.
+
+### Built in t21
+
+- **`distribution`** (imports only `core`): `message.py` (`Message`, the `Channel` and `Sink`
+  protocols, `SendError`, which carries the ids of what went out before a failure),
+  `telegram.py` (the Bot API client and `TelegramChannel`), `drive.py` (the uploader and
+  `DriveSink`), `router.py` (`Router`: endpoint name to module, address and send; `notify` for
+  the admin audience; modules are built on first use, so a dry run needs no credential) and
+  `notices.py` (the alert text and the scrubbing of tokens). Message ids are text in the ledger;
+  records written before phase C hold numbers and still load.
+- **`core/project.py`** reads `endpoints` and `audiences` (`Endpoint`, `message_endpoints`,
+  `sink_endpoints`) and refuses `telegram_targets` with a hint. The endpoint kinds are the
+  tuples `MESSAGE_KINDS` and `SINK_KINDS`; a new kind (email, t23) is a name there and a module
+  in `distribution`.
+- **`presentation/reports.py`**: `deliver.to` (`DeliverEntry`, `PublishSpec`), `outputs.text`,
+  `{{ files_url }}`; the old keys are refused with a hint; the checks of the design are made at
+  load (audiences exist, one message per chat, at most one sink per entry, `publish` needs a
+  sink, the text fits the strictest message).
+- **`orchestration/delivery.py`** turns a report's outputs into messages (`message_of`),
+  publishes first (the ledger step is named `publish`, was `drive`), then sends every message
+  endpoint its message and tries every endpoint even when one fails. `--to` now takes an
+  audience (`--to admin` as before). The late notice of the tick goes to the message endpoints
+  of the report's audiences that did not get the report. The sent-marker keeps its format.
+- **`orchestration/report_cli.py`** is the one place that names Telegram and Drive: it builds the
+  router from the secrets. A contract of `lint-imports` keeps the rest of `orchestration` off
+  `distribution.telegram` and `distribution.drive`.
+- **Not part of t21:** the alerts module with its keys and de-duplication (built in t22,
+  "Alerts and notices"); the stock alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
+  and they are the same as before.
+
+## Reports
+
+The reports in `src/hari_lari_analytics/presentation/reports/` are YAML files (their format is in
+[components.md](components.md)); this section is the design of the ones that need a decision
+about what to show. The weekly report and the stock alert are described where they were built.
+
+### The daily report (plan t46, t47)
+
+**What it is.** `reports/daily.yml`, built by the tick every morning for the day before, and
+compared with the same weekday one week earlier: on a Tuesday the report is for Monday and the
+comparison is last week's Monday (anchor = yesterday, comparison = anchor minus 7 days, never the
+previous day). It is one phone photo of two pages with a short caption, and a PDF.
+
+**When and to whom.** `schedule: { cron: "0 5 * * *" }`: due every day, sent by the 05:00 tick,
+retried by the 06:00 one (D35). It is delivered to the `managers` audience, which is today the
+group "HL Reporting" (the endpoint `group`, as for the owners); a chat of its own for the managers
+is a change in `project.yml` only.
+
+**The sections, uneven on purpose.** Three are detailed and answer the question of the morning
+("was yesterday good, and why"); the rest are one block each.
+
+| # | Section | Component | Weight | What it answers |
+| --- | --- | --- | --- | --- |
+| a | Headline | `day_kpis` | detailed | Net sales, orders, AOV and items sold against last week's same weekday, absolute and percent, with the sentences of what moved net sales and the AOV |
+| a2 | The last 8 same weekdays | `same_weekday_sales` | brief | Is the day inside its normal range? Holidays and closures marked (not in the first proposal: one day against one other day says little without it) |
+| b | Net sales through the day | `sales_through_day` | detailed | Where the gap to last week opened: the running total by hour, with last week's as ticks (the first proposal had net sales and orders per hour; a running total shows the same story in one line) |
+| d | Payments | `payment_types` | brief | The payment mix and its change; the order-type mix is not built |
+| c | What moved: categories | `category_changes` | detailed | The categories that gained or lost most, as figure and bar around zero, with items sold |
+| c2 | What moved: orders and AOV | `net_sales_bridge` | brief | The change of net sales split exactly into the effect of the orders and of the AOV |
+| e | Discounts | `discount_codes` | brief | Discount codes with orders, discounts given and discount rate; always shown, there is no threshold yet, and refunds and voids are not in it |
+| g | Data notes | `data_notes` | brief | A holiday, closure, partial day or late extraction on either day, so that a comparison that is not like for like is not read as a trend |
+
+Left out so far: the items that moved (the categories only), the pointer to low stock (f, only a
+pointer to `stock_alert`), month to date, targets, labour and margin (t47, below). The caption has
+the day, the four key figures and the top three insight sentences.
+
+**Open choices for the owner** (t46): the sections to keep or cut; the thresholds (the discount
+section, the size below which a figure is pale: `min_n: 10`, a day has about 25 orders); the
+audience; the time (05:00 is set, and moves by editing one cron); and how a closed day or a day
+with no comparison day is reported. Today a closed day builds a report whose cards each say "No
+sales in this period"; the choices are a short note instead, or no report (`deliver.when`).
+
+**Built with it.** The windows (`L1D` compares with the same weekday last week), the transforms
+`same_weekday` and `running_total`, `highlight: { last: true }` and `delta_bars` of the table, the
+`phone` page, `outputs.photo`, and a report's own `min_n` (docs/components.md).
+
+#### Revamp once margins and Jibble attendance are in (t47)
+
+The daily report is meant to become the operative daily P&L: what the day sold, what it cost to
+make and to staff, and what was left. Nothing below exists yet; the drafted places are marked
+with `t47` comments in `reports/daily.yml` and here, so the revamp is a matter of filling slots,
+not of redesigning the report. It needs the ops mart (t30) and the margin views (t33), and the
+personal-data rules of t29 apply: hours and costs, never an employee's name.
+
+The order of the page, with the new blocks where they would go (each against the same weekday
+one week earlier, like everything else):
+
+<!-- t47 revamp, page "The day", after the headline:
+     "The day in money": a second row of key figures under day_kpis, same 2x2 or 1x4 card grid.
+       gross margin (IDR) and margin % of net sales, labour cost % of net sales, sales per labour
+       hour. Cards say "coverage 87%" when only part of the items have a recipe (a margin
+       figure without its coverage is not shown). Component: day_money_kpis (new).
+     Open: the headline stays net sales first; the P&L order (sales, cost of goods, labour,
+       what is left) may replace the four cards once the owners say which numbers they act on. -->
+
+1. **The day** (page 1): headline (`day_kpis`); *revamp:* the day in money (margin, labour cost %,
+   sales per labour hour, with coverage); the last 8 same weekdays; net sales through the day.
+
+<!-- t47 revamp, after `sales_through_day`:
+     "Staff against orders by hour": orders per hour as bars and the staff on shift per hour as
+       a line under them, one hour axis, opening hours only. Answers: were we short-handed at the
+       peak, over-staffed in the dead hours. Jibble gives clock-in and clock-out; the count per
+       hour is a head count, not names. Component: staffing_by_hour (new, from the ops mart).
+       Same weekday last week as ticks, as in sales_through_day. -->
+
+2. *Revamp:* staff on shift next to orders per hour, then the payments block as today.
+
+<!-- t47 revamp, page "What moved", after `category_changes`:
+     "What moved margin": the items and categories that moved the gross margin against last
+       week's same weekday, in IDR, like category_changes but on margin, with the effect split
+       into sales (more or fewer units), mix (cheaper or dearer items) and cost (recipe cost
+       changed). Component: margin_changes (new, on the margin views of t33).
+     `net_sales_bridge` becomes a profit bridge: net sales change, then cost of goods, then labour,
+       then what is left (contribution after labour). Keeps the orders/AOV split as its first
+       two bars. -->
+
+3. **What moved** (page 2): categories (`category_changes`); *revamp:* what moved margin; the
+   bridge of net sales (`net_sales_bridge`), *revamp:* extended to a bridge down to what is left
+   after labour; discounts (*revamp:* with the margin the discounts cost).
+
+<!-- t47 revamp, before `data_notes`:
+     "Labour": hours worked, labour cost and labour cost % against last week's same weekday, and
+       the hours of the day by role group (kitchen, floor), never by person. One line each.
+       Component: labour_day (new).
+     `data_notes` gets two kinds of note: margin coverage ("14 of 62 items sold have no recipe,
+       share of sales 6%") and Jibble gaps ("2 shifts without a clock-out, hours estimated"). A
+       day with a gap in the attendance data shows the labour block pale, as a small sample is. -->
+
+4. *Revamp:* a labour block; the data notes, with margin coverage and attendance gaps.
+
+**Things to decide in t47, noted now.** (1) The photo is already at Telegram's limit of 2,560 px
+on its long side (568 × 2,559 for the two pages); more rows in the same photo mean a narrower
+picture and smaller text. The money and labour blocks therefore probably belong on a third page,
+which needs either a page only in the PDF or a second photo in `outputs` (a code change, as
+`outputs.photo` draws one image today). (2) Whether the labour block goes to the managers or only
+to the owners, since labour cost is a different kind of number from sales. (3) Which sections the
+owners reported not reading (t44) are cut to make room.
 
 ## Frontend
 

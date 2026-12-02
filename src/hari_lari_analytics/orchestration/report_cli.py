@@ -16,7 +16,7 @@ hari-lari-report schema [--check]
 store, deliver and mark as sent; `--scheduled` runs every report with a schedule on one
 extraction. `build` opens a stored warehouse read-only (default: `warehouse/latest.json` under
 the data root; `hari-lari-warehouse build` writes it), runs the report and writes its
-outputs (PDF, PNG pages, Telegram text, workbook, JSON bundle) to
+outputs (PDF, PNG pages, text, workbook, JSON bundle) to
 `data/output/reports/<report>/<anchor>/`; it never sends anything. `--strict` fails when a text
 runs over its slot. `gallery` draws every component with a visual on the warehouse, one page
 each, to
@@ -154,15 +154,15 @@ def add_job_options(parser: argparse.ArgumentParser) -> None:
         help="do everything except sending; files go under dry-run/",
     )  # fmt: skip
     parser.add_argument(
-        "--to", choices=sorted(project().telegram_targets),
-        help="send every Telegram delivery to this chat instead; not recorded as sent",
+        "--to", choices=sorted(project().audiences),
+        help="send every message to this audience's chats instead; not recorded as sent",
     )  # fmt: skip
     parser.add_argument("--force", action="store_true", help="send even if it was already sent")
     parser.add_argument("--data-root", help=DATA_ROOT_HELP)
     parser.add_argument("--config", help=CONFIG_HELP)
     parser.add_argument(
         "--drive-folder-id", default=env("DRIVE_FOLDER_ID"),
-        help="the Drive folder the report folders go into",
+        help="the folder of every Drive endpoint (default: DRIVE_FOLDER_ID)",
     )  # fmt: skip
     # The extraction: the same options and environment variables as hari-lari-extract
     parser.add_argument("--since", default=DEFAULT_SINCE, help="first day of the extraction")
@@ -181,27 +181,39 @@ def add_job_options(parser: argparse.ArgumentParser) -> None:
 
 
 def run_services(args: argparse.Namespace, log) -> delivery.Services:
-    """The Moka extraction, Telegram, the chat ids and Drive, from secrets and options."""
+    """The Moka extraction and the router of the endpoints (Telegram, Drive), from secrets and
+    options. Nothing is built before it is used, so a dry run needs no credential."""
+    from hari_lari_analytics.core.project import Endpoint
     from hari_lari_analytics.distribution import settings as secrets
-    from hari_lari_analytics.distribution.drive import DriveUploader, drive_session
-    from hari_lari_analytics.distribution.telegram import TelegramClient
+    from hari_lari_analytics.distribution.drive import DriveSink, drive_session
+    from hari_lari_analytics.distribution.router import Router
+    from hari_lari_analytics.distribution.telegram import TelegramChannel, TelegramClient
     from hari_lari_analytics.sources.moka.cli import make_store
     from hari_lari_analytics.sources.moka.client import MokaClient
     from hari_lari_analytics.sources.moka.run import run_extraction
     from hari_lari_analytics.sources.moka.tokens import TokenManager
 
-    telegram: TelegramClient | None = None
-
-    def get_telegram() -> TelegramClient:
-        nonlocal telegram
-        if telegram is None:
-            telegram = TelegramClient(secrets.get_secret(secrets.BOT_TOKEN, args.gcp_project))
-        return telegram
-
-    def chat_id(target: str) -> str:
-        settings = project()
-        spec = (settings.telegram_env(target), settings.telegram_targets[target])
+    def get(spec: tuple[str, str]) -> str:
         return secrets.get_secret(spec, args.gcp_project)
+
+    def telegram() -> TelegramChannel:
+        return TelegramChannel(TelegramClient(get(secrets.BOT_TOKEN)))
+
+    def drive() -> DriveSink:
+        return DriveSink(
+            drive_session(
+                get(secrets.DRIVE_CLIENT_ID),
+                get(secrets.DRIVE_CLIENT_SECRET),
+                get(secrets.DRIVE_REFRESH_TOKEN),
+            )
+        )
+
+    def address(name: str, endpoint: Endpoint) -> str | None:
+        """A chat id comes from the secret (a variable in the job); a folder id is a plain
+        variable, or the option."""
+        if endpoint.kind == "drive":
+            return args.drive_folder_id or os.environ.get(endpoint.env) or None
+        return get((endpoint.env, endpoint.secret))
 
     def extract(out: str):
         try:
@@ -213,16 +225,8 @@ def run_services(args: argparse.Namespace, log) -> delivery.Services:
             client, out, since=args.since, log=lambda m: log.info(m, step="extract")
         )
 
-    def drive(folder_id: str) -> DriveUploader:
-        get = lambda spec: secrets.get_secret(spec, args.gcp_project)  # noqa: E731
-        session = drive_session(
-            get(secrets.DRIVE_CLIENT_ID),
-            get(secrets.DRIVE_CLIENT_SECRET),
-            get(secrets.DRIVE_REFRESH_TOKEN),
-        )
-        return DriveUploader(session, folder_id)
-
-    return delivery.Services(extract=extract, telegram=get_telegram, chat_id=chat_id, drive=drive)
+    router = Router({"telegram": telegram}, {"drive": drive}, address)
+    return delivery.Services(extract=extract, router=router)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -239,7 +243,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         force=args.force,
         to=args.to,
         warehouse=args.warehouse,
-        drive_folder_id=args.drive_folder_id,
     )
     services = run_services(args, log)
     components = load_components(args.components)

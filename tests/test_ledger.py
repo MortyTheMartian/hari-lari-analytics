@@ -42,8 +42,10 @@ def test_a_run_writes_one_record_per_step_with_one_run_id(tmp_path):
     assert "reports/tracer/2026-10-13/bundle.json" in tracer.outputs
     drive, telegram = tracer.deliveries
     assert drive.channel == "drive" and drive.status == "ok" and drive.url.endswith("/id1")
+    assert (drive.target, drive.audience) == ("drive", "owners")
     assert (telegram.target, telegram.status, len(telegram.message_ids)) == ("group", "ok", 2)
-    assert {"model", "report", "upload", "drive", "deliver"} <= set(tracer.seconds_by_phase)
+    assert (telegram.channel, telegram.audience) == ("telegram", "owners")
+    assert {"model", "report", "upload", "publish", "deliver"} <= set(tracer.seconds_by_phase)
     assert tracer.trigger == "manual" and tracer.error is None
     key = f"runs/2026-10-14/{tracer.run_id}-report-tracer.json"
     assert json.loads((env.root / key).read_text())["status"] == "sent"
@@ -107,9 +109,9 @@ def test_a_failed_send_is_recorded_and_the_rerun_sends_only_to_the_target_that_m
 ):
     two = report(deliver={
         **TRACER["deliver"],
-        "telegram": [
-            {"to": "group", "photo": "overview", "text": "summary"},
-            {"to": "admin", "document": "pdf"},
+        "to": [
+            {"audience": "owners", "image": "overview", "text": "summary"},
+            {"audience": "admin", "documents": ["pdf"]},
         ],
     })  # fmt: skip
     env = Env(tmp_path, fail_on="sendDocument")

@@ -55,7 +55,7 @@ find the group.
 ## The pipeline (`hari-lari-pipeline tick`, `hari-lari-report run`)
 
 Since the cut-over (27 Nov 2026) one Cloud Scheduler job, `hari-lari-tick`, starts the Cloud Run
-job `hari-lari-weekly` every day at 04:00 and 06:00 WITA with the arguments `tick --scheduler`
+job `hari-lari-weekly` every day at 04:00, 05:00 and 06:00 WITA with the arguments `tick --scheduler`
 (the job keeps its old name; it runs every report). The tick extracts, builds the warehouse and
 runs the reports that are due; the reports of `src/hari_lari_analytics/presentation/reports/` are
 files, not jobs. `hari-lari-report run --report <id>` still runs one report on its own, for a
@@ -63,15 +63,17 @@ run by hand; the image also answers the old arguments (`run --report weekly ...`
 
 ### The daily tick
 
-`hari-lari-pipeline tick` is the job Cloud Scheduler starts as `hari-lari-tick`, at 04:00 and
-06:00 WITA (`tick.times` in `project.yml`). It extracts Moka unless it already landed today,
+`hari-lari-pipeline tick` is the job Cloud Scheduler starts as `hari-lari-tick`, at 04:00, 05:00
+and 06:00 WITA (`tick.times` in `project.yml`). It extracts Moka unless it already landed today,
 builds the warehouse unless today's is up to date (built by this image, from the newest landing
 and the current config files, so an upload to `config/` or a new release means a rebuild), and
-runs every report whose cron day fields match today (weekly: Mondays). On a day with nothing
-due, such as a Saturday, it only lands the data and builds the warehouse. The 06:00 tick does
-only what the 04:00 one left undone. A failing source or warehouse skips the reports that need
-it (alert: "the 06:00 tick tries again" or "this was the last tick today"); one failing report
-does not stop the others. After the 06:00 tick, a report still not sent is announced to its own
+runs every report whose cron day fields match today (weekly: Mondays; daily: every day), on
+the first tick at or after the time of its cron (weekly 04:00, daily 05:00) and again on the
+later ticks if it did not go out. On a day with nothing due yet, such as a Saturday at 04:00,
+it only lands the data and builds the warehouse. A later tick does only what the earlier ones
+left undone. A failing source or warehouse skips the reports that need it (alert: "the 05:00
+tick tries again" or "this was the last tick today"); one failing report does not stop the
+others. After the 06:00 tick, a report still not sent is announced to its own
 chats as late, and the admin gets the command that sends it:
 
 ```bash
@@ -94,8 +96,8 @@ options are:
 | --- | --- |
 | `--report <id>` | The report to run (`weekly`, `stock_alert`, ...). |
 | `--scheduled` | Every report with a schedule, one after the other on one extraction (the release's dry run). |
-| `--dry-run` | Everything except sending: no Telegram message (also no alert), no Drive upload, no marker. Files go under `dry-run/` in the data root; the log shows what would be sent to whom. |
-| `--to admin` | A private run: every Telegram delivery goes to the admin chat. Not marked as sent, so it never blocks the real send. Still uploads to Drive. |
+| `--dry-run` | Everything except sending: no message (also no alert), no upload to a sink (Drive), no marker. Files go under `dry-run/` in the data root; the log shows what would be sent to whom. |
+| `--to admin` | A private run: every message goes to the chats of the `admin` audience (any audience of `project.yml` works). Not marked as sent, so it never blocks the real send. Still publishes to the Drive folder of the report's own audiences. |
 | `--anchor YYYY-MM-DD` | Last day of the report (default: yesterday in Bali). |
 | `--force` | Send even if this report was already sent for this anchor. |
 | `--warehouse <date\|path>` | Use an existing warehouse instead of extracting and building again: a run date (`warehouse/<date>/` in the data root), or the path or `gs://` URL of a `warehouse.duckdb`. |
@@ -110,6 +112,7 @@ Files in the data root:
 | `reports/<report>/<anchor>/` | The PDF, the PNG pages, the Excel workbook, the Telegram texts, `bundle.json` |
 | `runs/<run date>/<run id>-<step>.json` | The run ledger: one record per extraction, warehouse build and report, with its deliveries. A `sent` record (not a dry run, not `--to`) means "this report went out for this anchor" |
 | `reports/index.json` | Every report and anchor that has outputs, regenerated after each report run |
+| `alerts/<key>.json` | When each admin alert was last sent (its last scopes, the run, the text), so an alert goes once per tick, day or week. Delete the file to have that alert sent again |
 | `sent/<report>/<anchor>.json` | The sent-marker, still written next to the ledger until phase B is confirmed; also read as "already sent" |
 | `reports/<anchor>/`, `sent/<anchor>.json` | The same, written by the old weekly command before the cut-over (9.7); the weekly report also respects that old marker |
 | `dry-run/...` | The same layout, written by dry runs |
@@ -159,14 +162,15 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
   --args=tick,--date,2026-11-30,--only,weekly --wait
 ```
 
-* **A tick failed and the next one is coming:** do nothing. The 06:00 tick retries what the
-  04:00 one left undone; the alert says so ("The 06:00 tick tries again").
+* **A tick failed and the next one is coming:** do nothing. The next tick (05:00, then 06:00)
+  retries what the earlier one left undone; the alert says so ("The 05:00 tick tries again").
 * **It says "already sent":** the ledger has a `sent` record for that report and anchor (a
   record that is not a dry run and not `--to`), or the old sent-marker exists. Use `--force`
   only if you want the group to get the report a second time.
 * **Cloud Run retried after a failure:** nothing was sent twice. A report counts as sent from
   its ledger record, written after the send; a failed run sends the admin alert and leaves no
-  `sent` record.
+  `sent` record. The retry does not repeat the alert either: an alert goes once per tick, and
+  the retry belongs to the same tick.
 * **The send failed but the files are fine:** they are in `reports/<report>/<anchor>/`. Run the
   command above. The landing of the day is reused, so it takes the report and the sending only:
   the admin-chat tick of 27 Nov took 154 s, 124 s of it sending.
@@ -188,16 +192,23 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
 
 ### What the admin chat tells you
 
+Each alert goes once per tick (a failure: once at 04:00, again at 05:00 and 06:00 if it fails again,
+and never for Cloud Run's retry of a tick), once per day (a stale source, a missed tick, a late
+report) or once per week (the token). A run by hand alerts every time. The keys and the rules
+are in docs/architecture.md, "Alerts and notices".
+
 | Message | Meaning and action |
 | --- | --- |
 | `Hari Lari tick, source moka failed at step: extract` | The Moka extraction failed (API down, a 401 from the token, a failing sanity check). Every report that needs it is skipped and recorded as `skipped`; nothing reached any group. The message ends with "The 06:00 tick tries again." (sent by the 04:00 tick) or "This was the last tick today." (the 06:00 one, or a run by hand: "run the tick again to retry"). For a 401, see "Re-authorising the Moka token". |
 | `Hari Lari tick, warehouse failed at step: warehouse` | The warehouse build failed: a required config file is missing from `gs://hari-lari-data/config/` (the message names it), or an error-level data check (`checks.yml`) failed and names the rows. The reports are skipped as above, with the same retry line. Fix the file or the data, then re-run the day. |
 | `Hari Lari report <id> failed at step: X` | Step X (`check`, `model`, `report`, `upload`, `deliver`) failed and that report ended with an error; the other due reports still ran. `model` opens the warehouse and runs the report's queries. Open the logs link, fix, re-run the day with `--only <id>`. Nothing reached the group unless X is after `deliver`. (A by-hand `hari-lari-report run` that extracts or builds the warehouse itself reports those steps under this name too.) |
 | `Hari Lari report <id> for <anchor> was not sent by the last tick (<reason>). Its chats were told it is late. Send it with: hari-lari-pipeline tick --date <day> --only <id>` | The 06:00 tick ended and the report is still not sent (D30). The report's own chats got "<title> up to <date> could not be sent this morning. It follows later today." Fix the cause in the reason, then run the command; there is no automatic catch-up on the next day. Only a scheduled tick sends this: not `--dry-run`, not `--to`, not a run by hand. |
-| `step drive failed ... without the Drive link` | The Drive upload failed. The group still got the cover and the PDF, just no link. Run `hari-lari-drive whoami`; if it says `invalid_grant`, redo the consent (see Drive below). |
+| `step publish failed ... without the link` | The upload to the sink (Drive) failed. The group still got the cover and the PDF, just no link. (Images before phase C name the step `drive`.) Run `hari-lari-drive whoami`; if it says `invalid_grant`, redo the consent (see Drive below). |
 | `step marker failed ... could not be written` | The report was sent and the ledger says so, so a re-run does not send it again; only an image from before the ledger (after a rollback) would. Create `sent/<report>/<anchor>.json` by hand before such a rollback. |
 | `the ledger record ... could not be written` | The step ran, but its record is missing. If it was a report that went out, a re-run would send it again unless its sent-marker exists (`sent/<report>/<anchor>.json`). |
-| `The Moka API token expires on ...` | See below. |
+| `<source> has no record newer than <date> (<n> days before <today>); its newest landing is of <date>` | The newest sale in the newest landing is more than two days old (`alerts.stale_after_days` in `project.yml`). If the café was closed, nothing to do. If the extraction keeps failing, its own alerts say why. If Moka lands every day but without new sales, check the till's sync in the Moka back office. Sent once a day. |
+| `no tick ran on <days> (no ledger record, no landing)` | Cloud Scheduler did not start the job on those days, or the job never got as far as the extraction. Check `gcloud scheduler jobs describe hari-lari-tick --location asia-southeast2 --project hari-lari` (enabled, last attempt) and the executions of `hari-lari-weekly` in Cloud Run. The message lists each report due on those days that was not sent, with the command that sends it; run those (see "Re-running a day"). |
+| `The Moka API token expires on ...` | See below. Sent once a week, and every day in the token's last week. |
 
 ### The cut-over to the daily tick (plan t17, 27 Nov 2026)
 
@@ -220,9 +231,10 @@ gcloud scheduler jobs list --location asia-southeast2 --project hari-lari   # ti
 uv run --extra gcp hari-lari-runs list --data-root gs://hari-lari-data --since 2026-11-28
 ```
 
-A healthy day with nothing due leaves two ledger records from the 04:00 tick (`extract-moka`,
-`warehouse`) and none from the 06:00 one, which finds the day's landing and an up-to-date
-warehouse and does nothing. On Monday the weekly report adds `report-weekly`. (Read from
+A healthy day leaves two ledger records from the 04:00 tick (`extract-moka`, `warehouse`), one
+`report-daily` from the 05:00 tick and none from the 06:00 one, which finds the day's landing,
+an up-to-date warehouse and both reports sent, and does nothing. On Monday the weekly report
+adds `report-weekly` at 04:00. (Read from
 `tick.py`; the ledger of Saturday 28 Nov is the first live check of it.)
 
 **Rolling back across it.** `deploy/release.sh rollback` promotes `bd35ece9d9f7`, the last image
@@ -327,10 +339,14 @@ merge to main -> build image <commit> -> smoke test -> push -> dry run (hari-lar
   and has no scheduler. If it fails, the live job still runs the old image and the workflow
   fails; read the execution log in Cloud Run.
 * **The scheduler jobs** follow the promoted image. An image with the tick
-  (`hari-lari-pipeline schedule --json`) gets the one job `hari-lari-tick`, `0 4,6 * * *`
+  (`hari-lari-pipeline schedule --json`) gets the one job `hari-lari-tick`, `0 4,5,6 * * *`
   WITA, started with `tick --scheduler`, and the `hari-lari-report-*` jobs are deleted. An image
   from before the tick gets its `hari-lari-report-<id>` jobs back and `hari-lari-tick` is
   deleted. Other scheduler jobs are left alone. By hand: `deploy/release.sh schedules [tag]`.
+  The release of the daily report (t46, D35) changes the cron of `hari-lari-tick` from
+  `0 4,6 * * *` to `0 4,5,6 * * *`; check it with `gcloud scheduler jobs describe hari-lari-tick
+  --location asia-southeast2 --project hari-lari`, and the next morning for a `report-daily`
+  record from the 05:00 tick in `hari-lari-runs list`.
 * **Rolling back:** Actions > Release > Run workflow > `rollback`, or by hand
   `deploy/release.sh rollback` (previous release) or `deploy/release.sh rollback <tag>`. A
   rollback also syncs the scheduler jobs of the image it goes back to, so it needs `docker`.

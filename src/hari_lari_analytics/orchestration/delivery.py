@@ -3,7 +3,8 @@
 `run_report_job` checks whether the report was already sent (the ledger, or an old
 sent-marker), extracts and builds the warehouse (unless a warehouse is named), sends the Moka
 token reminder, opens the warehouse read-only, builds the outputs, stores them, evaluates
-`deliver.when`, uploads to Drive, sends to Telegram, writes the marker and regenerates
+`deliver.when`, publishes to the sinks of the report's audiences (Drive), sends every message
+endpoint of those audiences its message, writes the marker and regenerates
 `reports/index.json`. Each step is timed and logged as JSON; a failing step sends the admin
 alert, logs an ERROR (which also triggers the Cloud Monitoring email) and ends the run with
 exit code 1. The extraction, the warehouse and the report each write a ledger record
@@ -11,16 +12,22 @@ exit code 1. The extraction, the warehouse and the report each write a ledger re
 rollback, does not send a report twice.
 
 Two things never fail the run, because the report has been sent by then or can still be sent
-without them: the Drive upload (the text goes out without its lines that use the link, and the
-admin chat is told) and writing the sent-marker (the admin chat is told).
+without them: publishing to a sink (the text goes out without its lines that use the link, and
+the admin chat is told) and writing the sent-marker (the admin chat is told). Every message
+endpoint is tried even when one fails; the report then ends `failed` and a re-run sends only to
+the endpoints that missed it.
 
-A dry run does everything except sending: no Telegram message, no Drive upload, no marker and no
-admin alert, and every file goes under the `dry-run/` prefix. `--to <target>` sends every
-Telegram delivery to that one chat, and reads and writes no marker.
+A dry run does everything except sending: no message, no upload, no marker and no admin alert,
+and every file goes under the `dry-run/` prefix. `--to <audience>` sends every message to the
+message endpoints of that audience, and reads and writes no marker.
+
+`orchestration` reaches the outside world through the router of `distribution` only: a report's
+audiences are resolved to endpoints there (docs/architecture.md, "Delivery").
 
 Layout under the data root (local or `gs://`): `landing/moka/<run date>/` (the extraction),
 `warehouse/<run date>/` (the models), `reports/<report>/<anchor>/` (the outputs),
-`runs/<run date>/` (the ledger) and `sent/<report>/<anchor>.json` (the marker).
+`runs/<run date>/` (the ledger), `sent/<report>/<anchor>.json` (the marker) and
+`alerts/<key>.json` (when each admin alert was last sent, `alerts.py`).
 """
 
 from __future__ import annotations
@@ -40,8 +47,16 @@ from hari_lari_analytics.core.landing import LANDING, image_tag, new_run_id
 from hari_lari_analytics.core.log import JsonLog
 from hari_lari_analytics.core.project import project
 from hari_lari_analytics.core.store import Store
-from hari_lari_analytics.distribution.drive import DriveUploader
-from hari_lari_analytics.distribution.telegram import TelegramClient, scrub, send_alert, send_notice
+from hari_lari_analytics.distribution.message import Message, SendError
+from hari_lari_analytics.distribution.notices import format_alert, logs_url, scrub
+from hari_lari_analytics.distribution.router import Router
+from hari_lari_analytics.orchestration.alerts import (
+    TOKEN_WARN_DAYS,
+    Alerts,
+    token_days_left,
+    token_expiry_notice,
+    token_scope,
+)
 from hari_lari_analytics.orchestration.ledger import (
     Delivery,
     Record,
@@ -52,10 +67,10 @@ from hari_lari_analytics.orchestration.ledger import (
 from hari_lari_analytics.orchestration.report_index import write_index
 from hari_lari_analytics.presentation.builder import BuildResult, build_report
 from hari_lari_analytics.presentation.facets import Facet, run_facets
-from hari_lari_analytics.presentation.outputs.telegram import fill_drive_url
 from hari_lari_analytics.presentation.reports import (
+    FILES_URL_NAME,
+    DeliverEntry,
     Report,
-    TelegramDelivery,
     context,
     render,
     resolve_anchor,
@@ -71,8 +86,6 @@ from hari_lari_analytics.warehouse.build import (
 )
 from hari_lari_analytics.warehouse.checks import CheckReport
 
-TOKEN_WARN_DAYS = 45
-
 # The marker `hari-lari-weekly` wrote before the cut-over, so a week it sent is not sent again
 LEGACY_MARKERS = {"weekly": "sent/{anchor}.json"}
 
@@ -84,13 +97,14 @@ class RunSettings:
     anchor: date | None = None  # default: the report's `anchor` parameter, else project.yml
     dry_run: bool = False
     force: bool = False
-    to: str | None = None  # every Telegram delivery to this target instead (a private check)
+    to: str | None = None  # every message to this audience instead (a private check)
     # an existing warehouse (a run date, or a path or gs:// URL) instead of extract and build
     warehouse: str | None = None
-    drive_folder_id: str | None = None
     token_warn_days: int = TOKEN_WARN_DAYS
     trigger: Literal["scheduler", "manual"] = "manual"  # the ledger's `trigger`
     run_id: str | None = None  # the run the steps belong to (a tick's); default: a new one
+    tick_time: str | None = None  # the scheduled tick of the run ("04:00"); None by hand
+    retry_note: str | None = None  # the line of a failure alert that says what retries it
 
 
 @dataclass
@@ -98,9 +112,7 @@ class Services:
     """Everything that touches the outside world, so the tests can swap it."""
 
     extract: Callable[[str], RunResult]  # output location -> the finished run
-    telegram: Callable[[], TelegramClient]
-    chat_id: Callable[[str], str]  # a target of project.yml -> its chat id
-    drive: Callable[[str], DriveUploader] | None = None  # folder id -> uploader
+    router: Router  # the channels and sinks of the endpoints in project.yml
     now: Callable[[], datetime] = lambda: project().now()
 
 
@@ -108,28 +120,6 @@ class StepFailed(Exception):
     def __init__(self, step: str) -> None:
         super().__init__(step)
         self.step = step
-
-
-def token_expiry_notice(manifest: dict, now: datetime, warn_days: int = TOKEN_WARN_DAYS):
-    """A reminder text when the Moka token expires within `warn_days`, else None (5.6)."""
-    raw = manifest.get("source_info", {}).get("token_expires_at") or manifest.get(
-        "token_expires_at"
-    )  # the second: a manifest written before the landing zone (t12)
-    if not raw:
-        return None
-    expires = datetime.fromisoformat(raw)
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=project().tz)
-    days = (expires - now).total_seconds() / 86400
-    if days >= warn_days:
-        return None
-    when = f"{expires:%-d %b %Y}"
-    if days < 0:
-        return f"🔑 The Moka API token expired on {when}. Re-authorise it now (docs/runbook.md)."
-    return (
-        f"🔑 The Moka API token expires on {when} ({int(days)} days left). "
-        "Re-authorise it before then (docs/runbook.md, “Re-authorising the Moka token”)."
-    )
 
 
 def marker_key(report_id: str, anchor: date) -> str:
@@ -146,7 +136,8 @@ def marker_keys(report_id: str, anchor: date) -> list[str]:
 
 class Runner:
     """Runs the steps of one ledger record: timing, logging, the alert on failure, and the
-    record itself (`ledger.py`)."""
+    record itself (`ledger.py`). `ledger_step` names the record (`extract-moka`, `warehouse`,
+    `report-weekly`) and the keys of its alerts (`report-weekly.failed`)."""
 
     def __init__(
         self,
@@ -154,11 +145,11 @@ class Runner:
         services: Services,
         log: JsonLog,
         subject: str,
-        note: str | None = None,
+        ledger_step: str,
     ) -> None:
         self.settings, self.services, self.log = settings, services, log
         self.subject = subject  # "report weekly", as the alerts name it
-        self.note = note  # a line for the alert, such as when the next tick retries
+        self.ledger_step = ledger_step
         self.timings: dict[str, float] = {}
         self.started_at = services.now()
         self.started = time.monotonic()
@@ -167,6 +158,14 @@ class Runner:
         self.deliveries: list[Delivery] = []
         self.warnings: list[str] = []
         self.error: str | None = None
+
+    @property
+    def alerts(self) -> Alerts:
+        s = self.settings
+        return Alerts(
+            data_store(s), self.services.router, self.log, self.run_date, self.run_id,
+            tick_time=s.tick_time, dry_run=s.dry_run,
+        )  # fmt: skip
 
     @contextmanager
     def step(self, name: str, *, fatal: bool = True, consequence: str = "") -> Iterator[None]:
@@ -198,33 +197,24 @@ class Runner:
         self.log.info(f"{name}: done in {seconds}s", step=name, seconds=seconds)
 
     def alert(self, step: str, error: BaseException) -> None:
-        if self.settings.dry_run:
-            return
+        """The failure alert of this record (`<ledger step>.failed`), once per tick."""
         try:
-            send_alert(
-                self.services.telegram(),
-                self.services.chat_id("admin"),
-                step,
-                error,
-                subject=self.subject,
-                note=self.note,
-            )
+            note = self.settings.retry_note
+            text = format_alert(step, error, logs_url(), self.subject, note)
+            self.alerts.send(f"{self.ledger_step}.failed", text, self.alerts.tick)
         except Exception as inner:  # noqa: BLE001 - an alert must never hide the real error
             self.log.warning(f"could not send the admin alert: {scrub(str(inner))}", step=step)
 
     def notice(self, text: str, step: str) -> None:
-        """A warning or reminder for the admin chat. Logged, and sent unless it is a dry run."""
+        """A warning of a step for the admin chat (`<ledger step>.<step>`), once per tick."""
         self.log.warning(text, step=step)
-        if self.settings.dry_run:
-            return
         try:
-            send_notice(self.services.telegram(), self.services.chat_id("admin"), text)
+            self.alerts.send(f"{self.ledger_step}.{step}", text, self.alerts.tick)
         except Exception as inner:  # noqa: BLE001
             self.log.warning(f"could not send the admin notice: {scrub(str(inner))}", step=step)
 
     def record(
         self,
-        step: str,
         status: str,
         *,
         reason: str | None = None,
@@ -235,7 +225,7 @@ class Runner:
         never a failed run: the step's work is done by then."""
         s = self.settings
         record = Record(
-            run_id=self.run_id, run_date=self.run_date, step=step, trigger=s.trigger,
+            run_id=self.run_id, run_date=self.run_date, step=self.ledger_step, trigger=s.trigger,
             image=image_tag(), dry_run=s.dry_run, force=s.force, to=s.to, status=status,
             reason=reason, started_at=self.started_at, finished_at=self.services.now(),
             seconds=round(time.monotonic() - self.started, 1),
@@ -267,49 +257,51 @@ def extract_step(
     log: JsonLog,
     subject: str,
     source: str = "moka",
-    note: str | None = None,
 ) -> RunResult:
     """Extract one source into `landing/` of the data store, send the token reminder, and
-    record `extract-<source>`. Raises StepFailed; `note` goes into its alert."""
-    run = Runner(settings, services, log, subject, note)
+    record `extract-<source>`. Raises StepFailed; its alert ends with `settings.retry_note`."""
+    run = Runner(settings, services, log, subject, f"extract-{source}")
     try:
         with run.step("extract"):
             extraction = services.extract(data_store(settings).url(LANDING))
     except StepFailed:
-        run.record(f"extract-{source}", "failed")
+        run.record("failed")
         raise
     manifest = extraction.manifest
     with run.step("token", fatal=False, consequence="The token reminder was skipped."):
-        notice = token_expiry_notice(manifest, services.now(), settings.token_warn_days)
-    if notice:
-        run.notice(notice, "token")
+        now = services.now()
+        notice = token_expiry_notice(manifest, now, settings.token_warn_days)
+        if notice:
+            log.warning(notice, step="token")
+            scope = token_scope(run.alerts, token_days_left(manifest, now) or 0)
+            run.alerts.send(f"extract-{source}.token", notice, scope)
     run.warnings += list(manifest.get("checks", {}).get("warnings", []))
     landed = f"{LANDING}/{source}/{manifest['run_date']}" if "run_date" in manifest else None
     run.record(
-        f"extract-{source}", "ok", inputs={"window": manifest.get("window")},
-        outputs=[landed] if landed else [],
+        "ok", inputs={"window": manifest.get("window")}, outputs=[landed] if landed else [],
     )  # fmt: skip
     return extraction
 
 
 def warehouse_step(
-    settings: RunSettings, services: Services, log: JsonLog, subject: str, note: str | None = None
+    settings: RunSettings, services: Services, log: JsonLog, subject: str
 ) -> BuildInfo:
     """Build the warehouse of the run date in the data store and record `warehouse`. Raises
-    StepFailed (a missing config file, a failing error check); `note` goes into its alert."""
-    run = Runner(settings, services, log, subject, note)
+    StepFailed (a missing config file, a failing error check); its alert ends with
+    `settings.retry_note`."""
+    run = Runner(settings, services, log, subject, "warehouse")
     try:
         with run.step("warehouse"):
             info = build_warehouse(
                 data_store(settings), run.run_date, settings.config, now=services.now()
             )
     except StepFailed:
-        run.record("warehouse", "failed")
+        run.record("failed")
         raise
     run.warnings += [f"data check: {w}" for w in info.checks.warnings]
     marts = [f"{WAREHOUSE}/{info.date}/marts/{m}.parquet" for m in info.marts]
     run.record(
-        "warehouse", "ok",
+        "ok",
         inputs={
             "landing": {s: f"{r.run_date}" for s, r in info.landing.items()},
             "config": info.config,
@@ -348,7 +340,7 @@ def run_report_job(
         f"report {report.id} for {anchor}", step="start", report=report.id, anchor=str(anchor),
         dry_run=dry, force=settings.force, to=settings.to,
     )  # fmt: skip
-    run = Runner(settings, services, log, subject)
+    run = Runner(settings, services, log, subject, f"report-{report.id}")
     inputs: dict = {"report": report.id, "anchor": f"{anchor:%Y-%m-%d}"}
     outputs: list[str] = []
     try:
@@ -367,23 +359,20 @@ def run_report_job(
                 location = prepare(replace(settings, run_id=run.run_id), services, log, subject)
             except StepFailed as failed:
                 run.error = f"step {failed.step} failed"
-                run.record(
-                    f"report-{report.id}", "skipped", reason=f"step {failed.step} failed",
-                    inputs=inputs,
-                )  # fmt: skip
+                run.record("skipped", reason=f"step {failed.step} failed", inputs=inputs)
                 log.error(f"report {report.id} failed", step="end", report=report.id)
                 return 1
             run.settings = replace(settings, warehouse=location)
         status = _report_steps(run, report, anchor, inputs, outputs)
     except StepFailed:
-        run.record(f"report-{report.id}", "failed", inputs=inputs, outputs=outputs)
+        run.record("failed", inputs=inputs, outputs=outputs)
         _write_index(run)
         log.error(
             f"report {report.id} failed", step="end", report=report.id,
             seconds_by_step=run.timings,
         )  # fmt: skip
         return 1
-    run.record(f"report-{report.id}", status, inputs=inputs, outputs=outputs)
+    run.record(status, inputs=inputs, outputs=outputs)
     _write_index(run)
     log.info(
         f"report {report.id} for {anchor} finished in {time.monotonic() - run.started:.1f}s",
@@ -446,22 +435,15 @@ def _report_steps(
         if held:
             log.info(f"deliver.when: {describe(held)}", step="when")
 
-        drive_url = _drive_step(run, report, built, anchor)
+        links = _publish_steps(run, report, built, anchor)
         done = set()
         if uses_marker and not settings.force:
             done = delivered_targets(store, report.id, anchor)
         with run.step("deliver"):
-            for delivery in report.spec.deliver.telegram:
-                if delivery.to in done:
-                    log.info(
-                        f"the {delivery.to} chat got this report in an earlier run: skipped",
-                        step="deliver", target=delivery.to,
-                    )  # fmt: skip
-                    continue
-                _send(run, delivery, built, drive_url)
+            _deliver(run, report, built, links, done)
 
         if uses_marker:
-            _write_marker(run, store, report, anchor, drive_url, settings.warehouse)
+            _write_marker(run, store, report, anchor, links, settings.warehouse)
     return "sent"
 
 
@@ -522,37 +504,64 @@ def describe(held: Sequence[tuple[str, bool]]) -> str:
     return ", ".join(f"{name}: {'yes' if ok else 'no'}" for name, ok in held)
 
 
-# --- Drive and Telegram ---------------------------------------------------------------------------
+# --- publishing and messages ----------------------------------------------------------------------
 
 
-def _drive_step(run: Runner, report: Report, built: BuildResult, anchor: date) -> str | None:
-    spec, s, svc = report.spec.deliver.drive, run.settings, run.services
-    if spec is None:
-        return None
-    folder = render(
-        spec.folder, context(report, anchor, report.params), f"{report.source}: deliver.drive"
-    )
-    if s.dry_run:
-        run.log.info("dry run: no Drive upload", step="drive")
-        run.deliveries.append(Delivery(channel="drive", status="dry_run", folder=folder))
-        return None
-    if not s.drive_folder_id or svc.drive is None:
-        run.log.warning(
-            "No Drive folder is configured (DRIVE_FOLDER_ID): the report goes out without a link",
-            step="drive",
-        )
-        return None
+def _files(built: BuildResult, kinds: Sequence[str]) -> list[Path]:
+    """The output files of a build by their kind (`pdf`, `xlsx`, `json`) that exist."""
     by_kind = {"pdf": built.pdf, "xlsx": built.xlsx, "json": built.bundle}
-    files = [by_kind[kind] for kind in spec.files if by_kind[kind] is not None]
-    url = None
-    with run.step("drive", fatal=False, consequence="The report goes out without the Drive link."):
-        url = svc.drive(s.drive_folder_id).upload_week(folder, files)
-    status = "ok" if url else "failed"
-    run.deliveries.append(Delivery(channel="drive", status=status, folder=folder, url=url))
-    return url
+    return [by_kind[kind] for kind in kinds if by_kind[kind] is not None]
 
 
-def _photo(built: BuildResult, page: str) -> Path:
+def _publish_steps(run: Runner, report: Report, built: BuildResult, anchor: date) -> dict[int, str]:
+    """Publish what the entries' `publish` says to the sink of their audiences, once per sink
+    and name, before any message (the messages carry the link). Returns the link of each entry
+    (by its position in `deliver.to`) that has one. A failed upload is a warning and an admin
+    notice, never a failed run: the messages go without the link."""
+    settings = project()
+    wanted: dict[tuple[str, str], list[Path]] = {}  # (sink, name) -> files
+    audience_of: dict[tuple[str, str], str] = {}
+    keys: dict[int, tuple[str, str]] = {}
+    for index, entry in enumerate(report.spec.deliver.to):
+        if entry.publish is None:
+            continue
+        (sink,) = settings.sink_endpoints(entry.audiences)
+        name = render(
+            entry.publish.name,
+            context(report, anchor, report.params),
+            f"{report.source}: deliver.to.{index + 1}.publish.name",
+        )
+        key = keys[index] = (sink, name)
+        files = wanted.setdefault(key, [])
+        files += [f for f in _files(built, entry.publish.files) if f not in files]
+        audience_of.setdefault(key, settings.audience_of(sink, entry.audiences) or "")
+    published: dict[tuple[str, str], str] = {}
+    router, s = run.services.router, run.settings
+    for (sink, name), files in wanted.items():
+        kind = router.endpoint(sink).kind
+        record = {"channel": kind, "target": sink, "audience": audience_of[(sink, name)]}
+        if s.dry_run:
+            run.log.info(f"dry run: no upload to {sink}", step="publish", target=sink)
+            run.deliveries.append(Delivery(status="dry_run", folder=name, **record))
+            continue
+        if router.address(sink) is None:
+            run.log.warning(
+                f"The endpoint {sink} has no address ({router.endpoint(sink).env} is not set): "
+                "the report goes out without a link",
+                step="publish",
+            )
+            continue
+        url = None
+        with run.step("publish", fatal=False, consequence="The report goes out without the link."):
+            url = router.publish(sink, name, files)
+        status = "ok" if url else "failed"
+        run.deliveries.append(Delivery(status=status, folder=name, url=url, **record))
+        if url:
+            published[(sink, name)] = url
+    return {i: published[k] for i, k in keys.items() if k in published}
+
+
+def _image(built: BuildResult, page: str) -> Path:
     """The PNG of a page of `outputs.png`; a repeated page's base id means its first repeat."""
     if page in built.pngs:
         return built.pngs[page]
@@ -562,53 +571,83 @@ def _photo(built: BuildResult, page: str) -> Path:
     raise ValueError(f"no PNG of page {page} in this build")
 
 
-def _send(run: Runner, delivery: TelegramDelivery, built: BuildResult, drive_url: str | None):
-    target = run.settings.to or delivery.to
-    text = fill_drive_url(built.run.texts[delivery.text], drive_url) if delivery.text else ""
-    photo = _photo(built, delivery.photo) if delivery.photo else None
-    document = None
-    if delivery.document:
-        document = built.pdf if delivery.document == "pdf" else built.xlsx
-        if document is None:
-            raise ValueError(f"the build has no {delivery.document} to send")
-    sent = [p.name for p in (photo, document) if p is not None]
-    if run.settings.dry_run:
-        run.log.info(
-            f"dry run: nothing is sent. To {target}: {', '.join(sent) or 'a message'}, "
-            f"with the text:\n{text}",
-            step="deliver", target=target,
-        )  # fmt: skip
-        run.deliveries.append(Delivery(channel="telegram", target=target, status="dry_run"))
-        return
-    client, chat = run.services.telegram(), run.services.chat_id(target)
-    results = []
-    try:
-        if photo is not None:
-            results.append(client.send_photo(chat, photo, text))
-            if document is not None:
-                results.append(client.send_document(chat, document))
-        elif document is not None:
-            results.append(client.send_document(chat, document, text))
-        else:
-            results.append(client.send_message(chat, text))
-    except Exception as error:
-        run.deliveries.append(Delivery(
-            channel="telegram", target=target, status="failed", message_ids=_ids(results),
-            error=f"{type(error).__name__}: {scrub(str(error))}"[:300],
-        ))  # fmt: skip
-        raise
-    run.deliveries.append(
-        Delivery(channel="telegram", target=target, status="ok", message_ids=_ids(results))
+def message_of(entry: DeliverEntry, built: BuildResult, link: str | None) -> Message:
+    """The message of a `deliver.to` entry: its text, image and documents from the build, and
+    the link of the sink (the text still holds its placeholder; the router fills it in)."""
+    documents = []
+    for kind in entry.documents:
+        found = _files(built, [kind])
+        if not found:
+            raise ValueError(f"the build has no {kind} to send")
+        documents.append(found[0])
+    return Message(
+        text=built.run.texts[entry.text] if entry.text else "",
+        image=_image(built, entry.image) if entry.image else None,
+        documents=tuple(documents),
+        links={FILES_URL_NAME: link} if link else {},
     )
-    run.log.info(f"sent {', '.join(sent) or 'a message'} to the {target} chat", step="deliver")
 
 
-def _ids(results: list) -> list[int]:
-    return [r["message_id"] for r in results if isinstance(r, dict) and "message_id" in r]
+def _deliver(
+    run: Runner, report: Report, built: BuildResult, links: dict[int, str], done: set[str]
+) -> None:
+    """Send every message endpoint of every entry its message. Every endpoint is tried even
+    when one fails; the failures are raised together at the end (the ledger has each)."""
+    settings, router, log = project(), run.services.router, run.log
+    failures: list[tuple[str, BaseException]] = []
+    for index, entry in enumerate(report.spec.deliver.to):
+        audiences = [run.settings.to] if run.settings.to else entry.audiences
+        message = message_of(entry, built, links.get(index))
+        for endpoint in settings.message_endpoints(audiences):
+            if endpoint in done:
+                log.info(
+                    f"the {endpoint} endpoint got this report in an earlier run: skipped",
+                    step="deliver", target=endpoint,
+                )  # fmt: skip
+                continue
+            record = {
+                "channel": router.endpoint(endpoint).kind,
+                "target": endpoint,
+                "audience": settings.audience_of(endpoint, audiences),
+            }
+            if run.settings.dry_run:
+                log.info(
+                    f"dry run: nothing is sent. To {endpoint}: "
+                    f"{', '.join(message.file_names) or 'a message'}, with the text:\n"
+                    f"{message.filled().text}",
+                    step="deliver", target=endpoint,
+                )  # fmt: skip
+                run.deliveries.append(Delivery(status="dry_run", **record))
+                continue
+            try:
+                ids = router.send(endpoint, message)
+            except Exception as error:  # noqa: BLE001 - the other endpoints still get theirs
+                sent = error.sent if isinstance(error, SendError) else []
+                cause = error.cause if isinstance(error, SendError) else error
+                run.deliveries.append(Delivery(
+                    status="failed", message_ids=sent, **record,
+                    error=f"{type(cause).__name__}: {scrub(str(cause))}"[:300],
+                ))  # fmt: skip
+                failures.append((endpoint, cause))
+                continue
+            run.deliveries.append(Delivery(status="ok", message_ids=ids, **record))
+            sent_files = ", ".join(message.file_names) or "a message"
+            log.info(f"sent {sent_files} to the {endpoint} endpoint", step="deliver")
+    if len(failures) == 1:
+        raise failures[0][1]
+    if failures:
+        raise RuntimeError(
+            "; ".join(f"{e}: {type(c).__name__}: {scrub(str(c))}" for e, c in failures)
+        )
 
 
 def _write_marker(
-    run: Runner, store: Store, report: Report, anchor: date, drive_url: str | None, location: str
+    run: Runner,
+    store: Store,
+    report: Report,
+    anchor: date,
+    links: dict[int, str],
+    location: str,
 ) -> None:
     key = marker_key(report.id, anchor)
     note = (
@@ -616,15 +655,19 @@ def _write_marker(
         "written. The ledger records the send; only an image from before the ledger, after a "
         "rollback, would send it again."
     )
+    settings = project()
     with run.step("marker", fatal=False, consequence=note):
         payload = {
             "report": report.id,
             "anchor": str(anchor),
             "sent_at": run.services.now().isoformat(timespec="seconds"),
-            "to": sorted({d.to for d in report.spec.deliver.telegram}),
-            "drive_url": drive_url,
+            "to": sorted({
+                e for entry in report.spec.deliver.to
+                for e in settings.message_endpoints(entry.audiences)
+            }),
+            "drive_url": next(iter(links.values()), None),
             "warehouse": location,
-        }
+        }  # fmt: skip
         store.write_text(key, json.dumps(payload, indent=2))
 
 

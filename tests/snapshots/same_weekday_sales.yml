@@ -1,0 +1,19 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: same_weekday_sales
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: series
+  csv: |
+    bucket,is_total,net_sales,orders,n_orders,trading_days
+    2026-08-25,False,0,0,0,0
+    2026-09-01,False,0,0,0,0
+    2026-09-08,False,0,0,0,0
+    2026-09-15,False,0,0,0,0
+    2026-09-22,False,0,0,0,0
+    2026-09-29,False,0,0,0,0
+    2026-10-06,False,0,0,0,0
+    2026-10-13,False,15000,1,1,1

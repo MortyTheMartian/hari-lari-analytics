@@ -11,22 +11,27 @@
             "aov_basket_bridge",
             "aov_drivers",
             "attach_rate_trend",
+            "category_changes",
             "category_contributive_aov",
             "category_penetration",
             "data_notes",
+            "day_kpis",
             "discount_codes",
             "full_history_amounts",
             "full_history_kpis",
             "key_figures",
             "last_sale",
             "lines_export",
+            "net_sales_bridge",
             "net_sales_drivers",
             "orders_by_hour",
             "orders_by_weekday_hour",
             "payment_types",
             "period_kpis",
             "period_summaries",
+            "sales_through_day",
             "sales_trend",
+            "same_weekday_sales",
             "stock_alert",
             "stock_by_status",
             "stock_counted_at",
@@ -116,22 +121,27 @@
                 "aov_basket_bridge",
                 "aov_drivers",
                 "attach_rate_trend",
+                "category_changes",
                 "category_contributive_aov",
                 "category_penetration",
                 "data_notes",
+                "day_kpis",
                 "discount_codes",
                 "full_history_amounts",
                 "full_history_kpis",
                 "key_figures",
                 "last_sale",
                 "lines_export",
+                "net_sales_bridge",
                 "net_sales_drivers",
                 "orders_by_hour",
                 "orders_by_weekday_hour",
                 "payment_types",
                 "period_kpis",
                 "period_summaries",
+                "sales_through_day",
                 "sales_trend",
+                "same_weekday_sales",
                 "stock_alert",
                 "stock_by_status",
                 "stock_counted_at",
@@ -162,6 +172,91 @@
       "title": "Condition",
       "type": "object"
     },
+    "DeliverEntry": {
+      "additionalProperties": false,
+      "description": "One message to one or more audiences (docs/architecture.md, \"A report's `deliver`\").",
+      "properties": {
+        "audience": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "admin",
+                "managers",
+                "owners"
+              ],
+              "description": "an audience of project.yml"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "managers",
+                  "owners"
+                ],
+                "description": "an audience of project.yml"
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "an audience of project.yml, or a list of them"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "documents": {
+          "default": [],
+          "items": {
+            "enum": [
+              "pdf",
+              "xlsx"
+            ],
+            "type": "string"
+          },
+          "title": "Documents",
+          "type": "array"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "audience"
+      ],
+      "title": "DeliverEntry",
+      "type": "object"
+    },
     "DeliverSpec": {
       "additionalProperties": false,
       "properties": {
@@ -173,55 +268,16 @@
           "title": "When",
           "type": "array"
         },
-        "drive": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DriveSpec"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "telegram": {
+        "to": {
           "default": [],
           "items": {
-            "$ref": "#/$defs/TelegramDelivery"
+            "$ref": "#/$defs/DeliverEntry"
           },
-          "title": "Telegram",
+          "title": "To",
           "type": "array"
         }
       },
       "title": "DeliverSpec",
-      "type": "object"
-    },
-    "DriveSpec": {
-      "additionalProperties": false,
-      "properties": {
-        "folder": {
-          "title": "Folder",
-          "type": "string"
-        },
-        "files": {
-          "items": {
-            "enum": [
-              "pdf",
-              "xlsx",
-              "json"
-            ],
-            "type": "string"
-          },
-          "minItems": 1,
-          "title": "Files",
-          "type": "array"
-        }
-      },
-      "required": [
-        "folder",
-        "files"
-      ],
-      "title": "DriveSpec",
       "type": "object"
     },
     "FilterSpec": {
@@ -505,12 +561,20 @@
           "default": [],
           "title": "Png"
         },
-        "telegram": {
+        "photo": {
           "default": [],
           "items": {
             "type": "string"
           },
-          "title": "Telegram",
+          "title": "Photo",
+          "type": "array"
+        },
+        "text": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Text",
           "type": "array"
         },
         "xlsx": {
@@ -612,6 +676,35 @@
       "title": "PageSpec",
       "type": "object"
     },
+    "PublishSpec": {
+      "additionalProperties": false,
+      "description": "What the sinks (Drive) of an entry's audiences publish: a place called `name` (a\ntemplate, like a text line) holding the files; its link is `{{ files_url }}`.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "enum": [
+              "pdf",
+              "xlsx",
+              "json"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Files",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "files"
+      ],
+      "title": "PublishSpec",
+      "type": "object"
+    },
     "RepeatSpec": {
       "additionalProperties": false,
       "description": "Pages repeated over the values of one parameter.",
@@ -694,7 +787,7 @@
     },
     "ScheduleSpec": {
       "additionalProperties": false,
-      "description": "When the daily tick runs a report: the day fields of `cron` decide the days it is due;\nthe minute and the hour are one number each and are not read (the tick decides the time).",
+      "description": "When the daily tick runs a report: the day fields of `cron` decide the days it is due; the\nminute and the hour are one number each and say when on those days: the report runs on the\nfirst tick (project.yml `tick.times`) at or after that time, and on the later ticks that\nretry it. A report with a time before the first tick runs on the first tick.",
       "properties": {
         "cron": {
           "title": "Cron",
@@ -722,22 +815,27 @@
             "aov_basket_bridge",
             "aov_drivers",
             "attach_rate_trend",
+            "category_changes",
             "category_contributive_aov",
             "category_penetration",
             "data_notes",
+            "day_kpis",
             "discount_codes",
             "full_history_amounts",
             "full_history_kpis",
             "key_figures",
             "last_sale",
             "lines_export",
+            "net_sales_bridge",
             "net_sales_drivers",
             "orders_by_hour",
             "orders_by_weekday_hour",
             "payment_types",
             "period_kpis",
             "period_summaries",
+            "sales_through_day",
             "sales_trend",
+            "same_weekday_sales",
             "stock_alert",
             "stock_by_status",
             "stock_counted_at",
@@ -825,67 +923,9 @@
       "title": "SlotSpec",
       "type": "object"
     },
-    "TelegramDelivery": {
-      "additionalProperties": false,
-      "properties": {
-        "to": {
-          "type": "string",
-          "enum": [
-            "admin",
-            "group"
-          ],
-          "description": "a target of telegram_targets in project.yml"
-        },
-        "photo": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Photo"
-        },
-        "document": {
-          "anyOf": [
-            {
-              "enum": [
-                "pdf",
-                "xlsx"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Document"
-        },
-        "text": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Text"
-        }
-      },
-      "required": [
-        "to"
-      ],
-      "title": "TelegramDelivery",
-      "type": "object"
-    },
     "TextLine": {
       "additionalProperties": false,
-      "description": "A template line; `drive_url` stays in it until the deliver step.",
+      "description": "A template line; `files_url` stays in it until the deliver step.",
       "properties": {
         "text": {
           "title": "Text",
@@ -1139,7 +1179,8 @@
       "default": {
         "pdf": false,
         "png": [],
-        "telegram": [],
+        "photo": [],
+        "text": [],
         "xlsx": []
       }
     },
@@ -1168,8 +1209,7 @@
       "$ref": "#/$defs/DeliverSpec",
       "default": {
         "when": [],
-        "drive": null,
-        "telegram": []
+        "to": []
       }
     },
     "insights": {
@@ -1180,6 +1220,28 @@
       ],
       "title": "Insights",
       "type": "string"
+    },
+    "page": {
+      "default": "a4_landscape",
+      "enum": [
+        "a4_landscape",
+        "phone"
+      ],
+      "title": "Page",
+      "type": "string"
+    },
+    "min_n": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min N"
     },
     "repeat": {
       "anyOf": [

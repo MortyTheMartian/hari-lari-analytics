@@ -1,7 +1,7 @@
 """Reports: the YAML schema, the loader, and the expansion of a report into bound pages.
 
 A report is one YAML file in `reports/` (docs/components.md, "Reports"): parameters, filters,
-a schedule, the outputs, the text blocks of the Telegram messages, the delivery and the pages,
+a schedule, the outputs, the text blocks of the messages, the delivery and the pages,
 each page a grid of slots that name components. Loading validates it strictly, like a
 component: an unknown key fails with the file and the field, and every page is bound to its
 components without touching data, so a wrong parameter, a filter that fits nothing, a slot
@@ -52,13 +52,17 @@ from hari_lari_analytics.presentation.components import (
 )
 from hari_lari_analytics.presentation.formats import days_ending
 from hari_lari_analytics.presentation.layouts import GridSpec, LayoutError, Rect, SlotSpec
+from hari_lari_analytics.presentation.visuals.theme import PAGE_SIZES
 from hari_lari_analytics.semantic.registry import Registry, RegistryError, default_registry
 
 SCHEMA_REF = "# yaml-language-server: $schema=../schema/report.schema.json"
-TELEGRAM_CAPTION_LIMIT = 1024  # a caption under a photo or document
-TELEGRAM_MESSAGE_LIMIT = 4096
-DRIVE_PLACEHOLDER = "{{ drive_url }}"  # in a text block until the deliver step knows the link
-DRIVE_URL_LENGTH = 100  # what a Drive link counts as when a text block is measured
+# Telegram is the strictest channel, so its limits measure every text block (docs/architecture.md,
+# "The message, channels and sinks"): a caption under an image or a document, and a message.
+CAPTION_LIMIT = 1024
+MESSAGE_LIMIT = 4096
+FILES_URL_NAME = "files_url"
+FILES_URL = "{{ files_url }}"  # in a text block until the deliver step knows the sink's link
+LINK_LENGTH = 100  # what a link counts as when a text block is measured
 PLACEHOLDER = "§"  # the value a repeat over `top` gets in a check without data
 REPORT_VARIABLES = ("anchor", "anchor_iso_week", "anchor_week", "report")  # besides the parameters
 
@@ -86,11 +90,19 @@ class FilterSpec(_Strict):
 
 
 class ScheduleSpec(_Strict):
-    """When the daily tick runs a report: the day fields of `cron` decide the days it is due;
-    the minute and the hour are one number each and are not read (the tick decides the time)."""
+    """When the daily tick runs a report: the day fields of `cron` decide the days it is due; the
+    minute and the hour are one number each and say when on those days: the report runs on the
+    first tick (project.yml `tick.times`) at or after that time, and on the later ticks that
+    retry it. A report with a time before the first tick runs on the first tick."""
 
     cron: str
     enabled: bool = True
+
+    @property
+    def at(self) -> str:
+        """The time of the cron as HH:MM."""
+        minute, hour = self.cron.split()[:2]
+        return f"{int(hour):02d}:{int(minute):02d}"
 
     @model_validator(mode="before")
     @classmethod
@@ -108,6 +120,13 @@ class ScheduleSpec(_Strict):
         problem = cron_problem(cron) or _time_problem(cron)
         if problem:
             raise ValueError(problem)
+        minute, hour = cron.split()[:2]
+        last = project().tick.times[-1]
+        if f"{int(hour):02d}:{int(minute):02d}" > last:
+            raise ValueError(
+                f"{cron!r}: the last tick of the day is {last} (tick.times in project.yml), so "
+                f"a report at {int(hour):02d}:{int(minute):02d} would never run"
+            )
         return cron
 
 
@@ -124,12 +143,23 @@ class ComponentRef(_Strict):
 class OutputsSpec(_Strict):
     pdf: bool = False
     png: list[str] | Literal["all"] = []  # page ids (a repeated page's base id covers them all)
-    telegram: list[str] = []  # the text blocks to render
+    photo: list[str] = []  # page ids, drawn one under the other as one image: `image: photo`
+    text: list[str] = []  # the text blocks to render
     xlsx: list[str | ComponentRef] = []  # the components, one sheet each
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_channel_name(cls, data: object) -> object:
+        if isinstance(data, dict) and "telegram" in data:
+            raise ValueError(
+                "telegram: a report names no channel; the text blocks to render are `text` "
+                "(`outputs: { text: [weekly_caption] }`)"
+            )
+        return data
 
 
 class TextLine(_Strict):
-    """A template line; `drive_url` stays in it until the deliver step."""
+    """A template line; `files_url` stays in it until the deliver step."""
 
     text: str
 
@@ -162,27 +192,40 @@ TextItem = Annotated[
 ]
 
 
-class DriveSpec(_Strict):
-    folder: str
+class PublishSpec(_Strict):
+    """What the sinks (Drive) of an entry's audiences publish: a place called `name` (a
+    template, like a text line) holding the files; its link is `{{ files_url }}`."""
+
+    name: str
     files: list[Literal["pdf", "xlsx", "json"]] = Field(min_length=1)
 
 
-class TelegramDelivery(_Strict):
-    to: str
-    photo: str | None = None  # a page of `outputs.png`; the text is its caption
-    document: Literal["pdf", "xlsx"] | None = None
-    text: str | None = None  # a text block of `outputs.telegram`
+class DeliverEntry(_Strict):
+    """One message to one or more audiences (docs/architecture.md, "A report's `deliver`")."""
+
+    audience: str | list[str]  # one name, or a list: the endpoints of all, each once
+    image: str | None = None  # a page of `outputs.png`, or `photo`; the text is its caption
+    documents: list[Literal["pdf", "xlsx"]] = []
+    text: str | None = None  # a text block of `outputs.text`
+    publish: PublishSpec | None = None
 
     @model_validator(mode="after")
-    def _something(self) -> TelegramDelivery:
-        if not (self.photo or self.document or self.text):
-            raise ValueError("send a photo, a document or a text")
+    def _something(self) -> DeliverEntry:
+        if not (self.image or self.documents or self.text):
+            raise ValueError("send an image, documents or a text")
+        if not self.audiences or len(set(self.audiences)) != len(self.audiences):
+            raise ValueError("audience: name each audience once")
         return self
 
     @property
+    def audiences(self) -> list[str]:
+        return [self.audience] if isinstance(self.audience, str) else list(self.audience)
+
+    @property
     def limit(self) -> int:
-        """The characters the text may have: a caption under a photo or document, else a message."""
-        return TELEGRAM_CAPTION_LIMIT if self.photo or self.document else TELEGRAM_MESSAGE_LIMIT
+        """The characters the text may have: a caption under an image or a document, else a
+        message."""
+        return CAPTION_LIMIT if self.image or self.documents else MESSAGE_LIMIT
 
 
 class Condition(_Strict):
@@ -200,10 +243,28 @@ class Condition(_Strict):
         return self
 
 
+_OLD_DELIVER_KEYS = {
+    "telegram": "to: [{ audience: owners, image: cover, documents: [pdf], text: weekly_caption }]",
+    "drive": "to: [{ audience: owners, publish: { name: ..., files: [pdf, xlsx] }, ... }]",
+}
+
+
 class DeliverSpec(_Strict):
     when: list[Condition] = []
-    drive: DriveSpec | None = None
-    telegram: list[TelegramDelivery] = []
+    to: list[DeliverEntry] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_channel_names(cls, data: object) -> object:
+        if isinstance(data, dict):
+            for key, hint in _OLD_DELIVER_KEYS.items():
+                if key in data:
+                    raise ValueError(
+                        f"{key}: a report names audiences, not channels (audiences are in "
+                        f"project.yml); write `deliver: {{ {hint} }}` "
+                        "(docs/architecture.md, 'A report's `deliver`')"
+                    )
+        return data
 
 
 class TopRepeat(_Strict):
@@ -283,6 +344,12 @@ class ReportSpec(_Strict):
     # "Insights"). It only decides what is drawn: the rules run anyway, for `deliver.when`, the
     # text blocks and the bundle.
     insights: Literal["chart", "none"] = "none"
+    # phone: a narrow portrait page, one column, for reading on a phone; the visuals keep the
+    # size in inches they have on A4
+    page: Literal["a4_landscape", "phone"] = "a4_landscape"
+    # the default sample-size rule for this report's queries, instead of `min_n` of project.yml
+    # (a day has far fewer orders than a week); a metric with its own `min_n` keeps it
+    min_n: int | None = Field(default=None, ge=1)
     repeat: dict[str, RepeatValues] | None = None  # every page, repeated
     pages: list[PageItem] = Field(min_length=1)
 
@@ -361,8 +428,9 @@ def _time_problem(cron: str) -> str | None:
     if minute.isdigit() and hour.isdigit():
         return None
     return (
-        f"{cron!r}: the minute and the hour must each be one number; the daily tick decides "
-        "the time, so a list or a range would promise runs that never happen"
+        f"{cron!r}: the minute and the hour must each be one number; the report runs on the "
+        "first tick at or after that time, so a list or a range would promise runs that never "
+        "happen"
     )
 
 
@@ -762,6 +830,7 @@ def _bind_slot(
             foot_lines=visuals.FOOT_RESERVE_LINES
             if report.spec.insights == "chart" and has_rules(ref.bound)
             else 0,
+            size=PAGE_SIZES[report.spec.page],
         )
     except LayoutError as error:
         raise ReportError(str(error)) from None
@@ -793,7 +862,7 @@ def _bind_page(
     params = {**scope, **page.params}
     title = render(page.title, context(report, anchor, params), f"{where_page}: title")
     try:
-        placed = layouts.place(page.grid, page.slots, where_page)
+        placed = layouts.place(page.grid, page.slots, where_page, PAGE_SIZES[report.spec.page])
     except LayoutError as error:
         raise ReportError(str(error)) from None
     slots = [
@@ -970,16 +1039,18 @@ def _filter_problems(report: Report) -> list[str]:
 def _output_problems(report: Report) -> list[str]:
     spec = report.spec
     problems = []
-    targets = project().telegram_targets
     page_ids = {p.id for p in spec.plain_pages()}
     png = spec.outputs.png
     for page in [] if png == "all" else png:
         if page not in page_ids:
             problems.append(f"outputs.png: no page {page} (pages: {', '.join(sorted(page_ids))})")
-    for name in spec.outputs.telegram:
+    for page in spec.outputs.photo:
+        if page not in page_ids:
+            problems.append(f"outputs.photo: no page {page} (pages: {', '.join(sorted(page_ids))})")
+    for name in spec.outputs.text:
         if name not in spec.text_blocks:
-            problems.append(f"outputs.telegram: no text block {name}")
-    allowed = {*REPORT_VARIABLES, "drive_url", *report.params}
+            problems.append(f"outputs.text: no text block {name}")
+    allowed = {*REPORT_VARIABLES, "files_url", *report.params}
     for name, items in spec.text_blocks.items():
         for item in items:
             if isinstance(item, TextLine):
@@ -988,6 +1059,12 @@ def _output_problems(report: Report) -> list[str]:
                 except jinja2.TemplateSyntaxError as error:
                     problems.append(f"text_blocks.{name}: {error.message}")
                     continue
+                if "drive_url" in unknown:
+                    problems.append(
+                        f"text_blocks.{name}: drive_url is now files_url (the link of the "
+                        "sink of the audience)"
+                    )
+                    unknown = unknown - {"drive_url"}
                 if unknown:
                     problems.append(
                         f"text_blocks.{name}: {', '.join(sorted(unknown))} is not available "
@@ -997,11 +1074,11 @@ def _output_problems(report: Report) -> list[str]:
                 for page in item.insights.pages or []:
                     if page not in page_ids:
                         problems.append(f"text_blocks.{name}: insights: no page {page}")
-    problems += _delivery_problems(report, page_ids, targets)
+    problems += _delivery_problems(report, page_ids)
     return problems
 
 
-def _delivery_problems(report: Report, page_ids: set[str], targets: Mapping[str, str]) -> list[str]:
+def _delivery_problems(report: Report, page_ids: set[str]) -> list[str]:
     spec = report.spec
     deliver = spec.deliver
     problems = []
@@ -1012,38 +1089,73 @@ def _delivery_problems(report: Report, page_ids: set[str], targets: Mapping[str,
         if condition.rows and condition.rows not in report.components:
             problems.append(f"deliver.when.{i}: no component {condition.rows}")
     has = {"pdf": spec.outputs.pdf, "xlsx": bool(spec.outputs.xlsx), "json": True}
-    if deliver.drive:
-        names = {*REPORT_VARIABLES, *report.params}
-        try:
-            unknown = template_names(deliver.drive.folder) - names
-        except jinja2.TemplateSyntaxError as error:
-            problems.append(f"deliver.drive.folder: {error.message}")
-        else:
-            if unknown:
-                problems.append(
-                    f"deliver.drive.folder: {', '.join(sorted(unknown))} is not available "
-                    f"({', '.join(sorted(names))})"
-                )
-        for f in deliver.drive.files:
-            if not has[f]:
-                problems.append(f"deliver.drive.files: {f} is not an output of the report")
+    settings = project()
     png = spec.outputs.png
-    for i, entry in enumerate(deliver.telegram, start=1):
-        where = f"deliver.telegram.{i}"
-        if entry.to not in targets:
+    reached: dict[str, int] = {}  # a message endpoint -> the entry that sends to it
+    for i, entry in enumerate(deliver.to, start=1):
+        where = f"deliver.to.{i}"
+        unknown = [a for a in entry.audiences if a not in settings.audiences]
+        if unknown:
             problems.append(
-                f"{where}: to: no target {entry.to!r} in project.yml "
-                f"(telegram_targets: {', '.join(sorted(targets))})"
+                f"{where}: audience: no audience {', '.join(unknown)} in project.yml "
+                f"(audiences: {', '.join(sorted(settings.audiences))})"
             )
-        if entry.text is not None and entry.text not in spec.outputs.telegram:
-            problems.append(f"{where}: text: {entry.text} is not listed in outputs.telegram")
-        if entry.photo is not None:
-            if entry.photo not in page_ids:
-                problems.append(f"{where}: photo: no page {entry.photo}")
-            elif png != "all" and entry.photo not in png:
-                problems.append(f"{where}: photo: {entry.photo} is not listed in outputs.png")
-        if entry.document is not None and not has[entry.document]:
-            problems.append(f"{where}: document: {entry.document} is not an output of the report")
+            continue
+        names = ", ".join(entry.audiences)
+        chats = settings.message_endpoints(entry.audiences)
+        sinks = settings.sink_endpoints(entry.audiences)
+        if not chats:
+            problems.append(
+                f"{where}: audience: {names} has no endpoint that receives messages "
+                f"(it lists only {', '.join(sinks)})"
+            )
+        if len(sinks) > 1:
+            problems.append(
+                f"{where}: audience: {names} reach two sinks ({', '.join(sinks)}); a link in a "
+                "text must have one meaning"
+            )
+        for chat in chats:
+            if chat in reached:
+                problems.append(
+                    f"{where}: audience: the endpoint {chat} also gets a message from "
+                    f"deliver.to.{reached[chat]}; which of the two should go would be a guess "
+                    "(one message per chat and report: list both audiences in one entry)"
+                )
+            else:
+                reached[chat] = i
+        if entry.text is not None and entry.text not in spec.outputs.text:
+            problems.append(f"{where}: text: {entry.text} is not listed in outputs.text")
+        if entry.image == "photo":
+            if not spec.outputs.photo:
+                problems.append(f"{where}: image: photo needs the pages of outputs.photo")
+        elif entry.image is not None:
+            if entry.image not in page_ids:
+                problems.append(f"{where}: image: no page {entry.image}")
+            elif png != "all" and entry.image not in png:
+                problems.append(f"{where}: image: {entry.image} is not listed in outputs.png")
+        for document in entry.documents:
+            if not has[document]:
+                problems.append(f"{where}: documents: {document} is not an output of the report")
+        if entry.publish is not None:
+            if not sinks:
+                problems.append(
+                    f"{where}: publish: {names} has no sink (an endpoint such as drive), so "
+                    "nothing would be published"
+                )
+            names_ok = {*REPORT_VARIABLES, *report.params}
+            try:
+                unknown_names = template_names(entry.publish.name) - names_ok
+            except jinja2.TemplateSyntaxError as error:
+                problems.append(f"{where}: publish.name: {error.message}")
+            else:
+                if unknown_names:
+                    problems.append(
+                        f"{where}: publish.name: {', '.join(sorted(unknown_names))} is not "
+                        f"available ({', '.join(sorted(names_ok))})"
+                    )
+            for f in entry.publish.files:
+                if not has[f]:
+                    problems.append(f"{where}: publish.files: {f} is not an output of the report")
     return problems
 
 
@@ -1188,10 +1300,14 @@ def report_json_schema(components: Iterable[str], registry: Registry | None = No
         "description": "a rule of insights.yml",
     }
     defs["Condition"]["properties"]["rows"] = {"anyOf": [ids, {"type": "null"}]}
-    defs["TelegramDelivery"]["properties"]["to"] = {
+    audience = {
         "type": "string",
-        "enum": sorted(project().telegram_targets),
-        "description": "a target of telegram_targets in project.yml",
+        "enum": sorted(project().audiences),
+        "description": "an audience of project.yml",
+    }
+    defs["DeliverEntry"]["properties"]["audience"] = {
+        "anyOf": [audience, {"type": "array", "items": audience, "minItems": 1}],
+        "description": "an audience of project.yml, or a list of them",
     }
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

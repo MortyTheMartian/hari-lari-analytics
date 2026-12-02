@@ -1,6 +1,6 @@
 """Display strings: every number, change, bucket and window a report shows is written here.
 
-The module does not import matplotlib, so the PDF visuals, the Telegram text and the JSON bundle
+The module does not import matplotlib, so the PDF visuals, the message text and the JSON bundle
 (plan 8.9) all write the same strings. The separators, the currency and the short forms come
 from `project.yml` (`project()`). A missing value is `–`, a comparison that is not valid `n/a`.
 
@@ -50,7 +50,9 @@ def headline(value: float, is_idr: bool) -> str:
 
 
 def date_range(start: date, end: date) -> str:
-    """A range of days, short where the month or year repeats: 16–22 Nov 2026."""
+    """A range of days, short where the month or year repeats: 16–22 Nov 2026; one day alone."""
+    if start == end:
+        return f"{end:%-d %b %Y}"
     if start.year != end.year:
         return f"{start:%-d %b %Y} – {end:%-d %b %Y}"
     if start.month != end.month:

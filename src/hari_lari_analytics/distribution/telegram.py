@@ -1,4 +1,4 @@
-"""Telegram Bot API client: text, photo and document messages, plus the admin alert.
+"""Telegram: the Bot API client (text, photo and document messages) and the Telegram channel.
 
 Standard library only. The bot token sits inside every request URL, so it is scrubbed from
 every error text and log line that leaves this module.
@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import json
 import mimetypes
-import os
-import re
 import time
 import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+
+from hari_lari_analytics.distribution.message import Message, SendError
+from hari_lari_analytics.distribution.notices import scrub
 
 API = "https://api.telegram.org"
 TIMEOUT_SECONDS = 120
@@ -24,9 +25,6 @@ MAX_DOCUMENT_BYTES = 50 * 1024 * 1024  # Bot API limit for an uploaded file
 MAX_PHOTO_BYTES = 10 * 1024 * 1024  # Bot API limit for an uploaded photo
 MAX_CAPTION = 1024
 MAX_TEXT = 4096
-MAX_ALERT_ERROR = 600
-
-TOKEN_PATTERN = re.compile(r"\d{6,}:[A-Za-z0-9_-]{20,}")
 
 # transport(url, body, headers, timeout) -> (http status, response body)
 Transport = Callable[[str, bytes, dict[str, str], float], tuple[int, bytes]]
@@ -39,13 +37,6 @@ class TelegramError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
-
-
-def scrub(text: str, token: str | None = None) -> str:
-    """Remove the bot token (or anything shaped like one) from a text."""
-    if token:
-        text = text.replace(token, "<token>")
-    return TOKEN_PATTERN.sub("<token>", text)
 
 
 def _urllib_transport(
@@ -202,65 +193,34 @@ def _caption(text: str) -> str:
     return text[: MAX_CAPTION - 1].rstrip() + "…"
 
 
-# ---- admin alert (4.9) ------------------------------------------------------------
-def logs_url(project: str | None = None, region: str | None = None, env: dict | None = None) -> str:
-    """A link to the logs of the running Cloud Run execution (or of the job, when unknown)."""
-    env = os.environ if env is None else env
-    project = project or env.get("GCP_PROJECT") or "hari-lari"
-    region = region or env.get("REGION") or "asia-southeast2"
-    base = "https://console.cloud.google.com/run/jobs"
-    execution = env.get("CLOUD_RUN_EXECUTION")
-    if execution:
-        return f"{base}/executions/details/{region}/{execution}/logs?project={project}"
-    job = env.get("CLOUD_RUN_JOB") or "hari-lari-weekly"
-    return f"{base}/details/{region}/{job}/logs?project={project}"
+class TelegramChannel:
+    """The Telegram channel: a message goes to one chat, as the weekly report always went.
 
-
-def format_alert(
-    step: str,
-    error: BaseException | str,
-    link: str | None = None,
-    subject: str = "weekly report",
-    note: str | None = None,
-) -> str:
-    message = scrub(str(error) or type(error).__name__)
-    if len(message) > MAX_ALERT_ERROR:
-        message = message[: MAX_ALERT_ERROR - 1].rstrip() + "…"
-    kind = f"{type(error).__name__}: " if isinstance(error, BaseException) else ""
-    lines = [f"⚠️ Hari Lari {subject} failed at step: {step}", "", f"{kind}{message}"]
-    if note:
-        lines += ["", note]
-    if link:
-        lines += ["", f"Logs: {link}"]
-    return "\n".join(lines)
-
-
-def send_alert(
-    client: TelegramClient,
-    admin_chat_id: str | int,
-    step: str,
-    error: BaseException | str,
-    link: str | None = None,
-    subject: str = "weekly report",
-    note: str | None = None,
-) -> bool:
-    """Tell the admin chat which step failed. Never raises: an alert must not hide the real error.
-
-    Returns whether the alert was delivered.
+    The image with the text as its caption, then each document; without an image, the first
+    document with the text as its caption, then the others; text alone as a message. A caption
+    may have 1,024 characters and a message 4,096 (a longer text is cut by the client).
     """
-    try:
-        client.send_message(
-            admin_chat_id, format_alert(step, error, link or logs_url(), subject, note)
-        )
-    except Exception:  # noqa: BLE001
-        return False
-    return True
 
+    def __init__(self, client: TelegramClient) -> None:
+        self.client = client
 
-def send_notice(client: TelegramClient, admin_chat_id: str | int, text: str) -> bool:
-    """A plain message to the admin chat (a warning or a reminder). Never raises."""
-    try:
-        client.send_message(admin_chat_id, scrub(text))
-    except Exception:  # noqa: BLE001
-        return False
-    return True
+    def send(self, address: str, message: Message) -> list[str]:
+        sent: list[str] = []
+
+        def record(result: object) -> None:
+            if isinstance(result, dict) and "message_id" in result:
+                sent.append(str(result["message_id"]))
+
+        text, documents = message.text, list(message.documents)
+        try:
+            if message.image is not None:
+                record(self.client.send_photo(address, message.image, text))
+            elif documents:
+                record(self.client.send_document(address, documents.pop(0), text))
+            else:
+                record(self.client.send_message(address, text))
+            for document in documents:
+                record(self.client.send_document(address, document))
+        except Exception as error:
+            raise SendError(error, sent) from error
+        return sent

@@ -17,7 +17,7 @@ from hari_lari_analytics.presentation.layouts import (
     place,
     slot_rect,
 )
-from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME
+from hari_lari_analytics.presentation.visuals.theme import A4, DEFAULT_THEME, PHONE
 
 
 def slot(row=1, col=1, span=12, height=1, component="c"):
@@ -112,9 +112,15 @@ def test_inner_size_takes_off_the_card_padding_and_head():
     rect = (0.1, 0.1, 0.5, 0.4)
     assert layouts.inner_size(rect, False, False) == (0.5, 0.4)
     w, h = layouts.inner_size(rect, True, True)
-    assert w == pytest.approx(0.5 - 2 * layouts.CARD_PAD[0])
-    assert h == pytest.approx(0.4 - layouts.CARD_HEAD["hint"] - layouts.CARD_PAD[1])
+    assert w == pytest.approx(0.5 - 2 * 0.014)  # the padding of today's A4 pages
+    assert h == pytest.approx(0.4 - 0.072 - 0.02)
     assert layouts.inner_size(rect, True, False)[1] > h  # the head is shorter without a hint
+
+
+def test_a_phone_page_keeps_the_card_padding_in_inches():
+    rect = (0.1, 0.1, 0.5, 0.4)
+    w, _ = layouts.inner_size(rect, True, True, size=PHONE)
+    assert (0.5 - w) / 2 * PHONE.w == pytest.approx(0.014 * A4.w)
 
 
 def test_a_slot_big_enough_for_its_visual_passes():
@@ -231,3 +237,20 @@ def test_drawn_texts_skip_what_is_old_empty_hidden_or_on_an_axis_that_is_off():
     assert {t.get_text() for t in layouts.drawn_texts(fig, before)} >= {"new", "axis on"}
     names = {t.get_text() for t in layouts.drawn_texts(fig, before)}
     assert not names & {"old", "   ", "hidden", "axis off"}
+
+
+def test_a_page_that_fits_its_content_gives_up_the_room_its_rows_leave_empty():
+    grid = GridSpec(rows=[2, 1, 1])
+    slots = [slot(row=1), slot(row=2, span=6), slot(row=2, col=7, span=6), slot(row=3)]
+    before = [slot_rect(grid, s, PHONE)[3] * PHONE.h for s in slots]
+    fitted, size = layouts.shrink_rows(grid, slots, [0.5, 0.2, 0.3, 0.0], PHONE)
+    after = [slot_rect(fitted, s, size)[3] * size.h for s in slots]
+    assert size.h == pytest.approx(PHONE.h - 0.5 - 0.2)  # a row gives up what all its slots leave
+    assert [b - a for b, a in zip(before, after, strict=True)] == pytest.approx([0.5, 0.2, 0.2, 0])
+
+
+def test_a_slot_running_on_below_a_row_keeps_the_row():
+    grid = GridSpec(rows=[1, 1])
+    slots = [slot(row=1, span=6), slot(row=1, col=7, span=6, height=2), slot(row=2, span=6)]
+    _, size = layouts.shrink_rows(grid, slots, [0.4, 0.4, 0.0], PHONE)
+    assert size.h == pytest.approx(PHONE.h)

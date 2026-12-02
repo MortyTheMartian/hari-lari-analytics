@@ -9,7 +9,7 @@ footer: Hari Lari Cafe · Moka POS stock levels
 outputs:
   pdf: true
   png: [stock]
-  telegram: [stock_text]
+  text: [stock_text]
 text_blocks:
   stock_text:
     - text: "Stock alert"

@@ -3,15 +3,12 @@ import json
 import pytest
 
 from hari_lari_analytics.distribution import cli, settings
+from hari_lari_analytics.distribution.notices import format_alert, logs_url, scrub
 from hari_lari_analytics.distribution.telegram import (
     MAX_CAPTION,
     TelegramClient,
     TelegramError,
     encode_multipart,
-    format_alert,
-    logs_url,
-    scrub,
-    send_alert,
 )
 
 TOKEN = "123456789:AAFakeTokenFakeTokenFakeTokenFake_12"
@@ -154,17 +151,6 @@ def test_alert_names_the_step_error_and_logs():
 
 def test_alert_error_is_shortened():
     assert len(format_alert("report", "x" * 5000)) < 800
-
-
-def test_send_alert_delivers_to_the_admin_chat():
-    c, transport, _ = client()
-    assert send_alert(c, 99, "deliver", ValueError("no"), "https://logs") is True
-    assert b'name="chat_id"\r\n\r\n99' in transport.requests[0][1]
-
-
-def test_send_alert_never_raises():
-    c, _, _ = client(*[(400, {"ok": False, "description": "chat not found"})] * 2)
-    assert send_alert(c, 99, "deliver", ValueError("no"), "https://logs") is False
 
 
 def test_logs_url_points_at_the_execution_or_the_job():

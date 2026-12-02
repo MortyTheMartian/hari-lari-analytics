@@ -2,7 +2,7 @@
 
 `build_report` is `run_report` (the data: expand the report into pages, resolve the repeats
 against the data, run every slot's component and its facets, collect the insights, render the
-text blocks) followed by `write_outputs` (the PDF, the PNG pages, the Telegram text, the
+text blocks) followed by `write_outputs` (the PDF, the PNG pages, the text, the
 workbook and the JSON bundle, each in `outputs/`). Delivering the files is a separate step, so
 building never sends anything.
 
@@ -37,8 +37,8 @@ from hari_lari_analytics.presentation.insights import (
 )
 from hari_lari_analytics.presentation.layouts import Overflow
 from hari_lari_analytics.presentation.reports import (
-    DRIVE_PLACEHOLDER,
-    DRIVE_URL_LENGTH,
+    FILES_URL,
+    LINK_LENGTH,
     AppliedFilter,
     BoundRef,
     BoundSlot,
@@ -155,7 +155,7 @@ class ReportRun:
     anchor: date
     generated: datetime
     pages: list[PageRun]
-    texts: dict[str, str]  # the Telegram text blocks, with the Drive link still a placeholder
+    texts: dict[str, str]  # the text blocks, with the sink's link still a placeholder
     sheets: list[SheetRun]
     ctx: QueryContext = field(repr=False, compare=False)
 
@@ -333,17 +333,17 @@ def top_insights(pages: Sequence[PageRun], top: int, only: Sequence[str] | None)
 
 def text_limit(report: Report, block: str) -> int:
     """The longest a block may be: the strictest limit of the deliveries that send it."""
-    limits = [d.limit for d in report.spec.deliver.telegram if d.text == block]
+    limits = [d.limit for d in report.spec.deliver.to if d.text == block]
     return min(limits) if limits else 1024
 
 
 def check_length(report: Report, block: str, text: str) -> None:
     limit = text_limit(report, block)
-    length = len(text.replace(DRIVE_PLACEHOLDER, "x" * DRIVE_URL_LENGTH))
+    length = len(text.replace(FILES_URL, "x" * LINK_LENGTH))
     if length > limit:
         raise BuildError(
-            f"{report.source}: text block {block} has {length} characters; Telegram takes at "
-            f"most {limit} there (a Drive link counts as {DRIVE_URL_LENGTH})"
+            f"{report.source}: text block {block} has {length} characters; a message takes at "
+            f"most {limit} there (a link counts as {LINK_LENGTH})"
         )
 
 
@@ -354,11 +354,11 @@ def render_text_blocks(
     refs: Mapping[tuple[str, int], tuple[BoundRef, list[Facet]]],
     theme: Theme,
 ) -> dict[str, str]:
-    """The Telegram text of every block in `outputs.telegram`, with `{{ drive_url }}` left in
-    for the deliver step."""
-    names = {**context(report, anchor, report.params), "drive_url": DRIVE_PLACEHOLDER}
+    """The text of every block in `outputs.text`, with `{{ files_url }}` left in for the
+    deliver step."""
+    names = {**context(report, anchor, report.params), "files_url": FILES_URL}
     texts: dict[str, str] = {}
-    for block in report.spec.outputs.telegram:
+    for block in report.spec.outputs.text:
         parts: list[str] = []
         for i, item in enumerate(report.spec.text_blocks[block], start=1):
             where = f"{report.source}: text_blocks.{block}.{i}"
@@ -388,6 +388,8 @@ def run_report(
     theme: Theme = DEFAULT_THEME,
 ) -> ReportRun:
     """Run a report on the models of a run: its pages, text blocks and sheets, as data."""
+    if report.spec.min_n is not None:
+        ctx = replace(ctx, registry=replace(ctx.registry, default_min_n=report.spec.min_n))
     anchor = ctx.calendar.anchor
     pages = [
         run_page(p, ctx, report.spec.insights) for p in expand(report, anchor, DataResolver(ctx))

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from importlib import resources
@@ -136,6 +136,71 @@ class Tick(_Strict):
         start = datetime.combine(now.date(), last) - timedelta(minutes=15)
         return now.replace(tzinfo=None) >= start
 
+    def slot(self, now: datetime) -> str:
+        """The tick a run that started at `now` (local) belongs to: the latest time it started
+        at most 15 minutes before (`04:00` for a start at 03:50 or 05:30), else the first."""
+        local = now.replace(tzinfo=None)
+        started = [
+            t
+            for t in self.times
+            if local >= datetime.combine(now.date(), time.fromisoformat(t)) - timedelta(minutes=15)
+        ]
+        return started[-1] if started else self.times[0]
+
+
+class AlertSettings(_Strict):
+    """The thresholds of the ops alerts (orchestration/alerts.py)."""
+
+    # a source whose newest record is more than this many days before the run date is stale
+    stale_after_days: int = Field(default=2, ge=1)
+
+
+# The kinds of endpoint (docs/architecture.md, "Delivery"): a channel receives messages, a sink
+# receives files and returns a link. A new kind is a new module in `distribution` and a name here.
+MESSAGE_KINDS = ("telegram",)
+SINK_KINDS = ("drive",)
+ENDPOINT_KINDS = (*MESSAGE_KINDS, *SINK_KINDS)
+_NAME = r"[a-z][a-z0-9_]*"
+
+
+class Endpoint(_Strict):
+    """One named address of one kind: a Telegram chat, a Drive folder. `secret` names the
+    place that holds the address (never the address: this file is public); `env` is the
+    environment variable the job reads it from."""
+
+    kind: str
+    secret: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_kind(cls, data: object) -> object:
+        if isinstance(data, dict) and set(data) != {"kind", "secret"}:
+            if len(data) != 1 or next(iter(data)) not in ENDPOINT_KINDS:
+                raise ValueError(
+                    f"an endpoint names exactly one kind ({', '.join(ENDPOINT_KINDS)}) and "
+                    f"the secret that holds its address, such as {{ telegram: telegram-chat-id }}"
+                )
+            ((kind, secret),) = data.items()
+            return {"kind": kind, "secret": secret}
+        return data
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, secret: str) -> str:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", str(secret)):
+            raise ValueError(f"{secret}: not a Secret Manager secret name")
+        return secret
+
+    @property
+    def env(self) -> str:
+        """The variable that holds the address in the job: the secret's name in upper case with
+        `_` for `-` (`telegram-chat-id` is `TELEGRAM_CHAT_ID`)."""
+        return self.secret.upper().replace("-", "_")
+
+    @property
+    def is_sink(self) -> bool:
+        return self.kind in SINK_KINDS
+
 
 class Project(_Strict):
     currency: Currency
@@ -145,23 +210,62 @@ class Project(_Strict):
     min_n: int = Field(ge=1)
     anchor: Literal["yesterday", "today"]
     reference_date: date
-    # the Telegram chats a report may deliver to: a name per chat, and the Secret Manager secret
-    # that holds its chat id (never the id: this file is public). `admin` is required.
-    telegram_targets: dict[str, str]
+    # where reports and alerts go: a name per chat or folder, and the secret that holds its
+    # address. A report delivers to audiences (lists of endpoints), never to endpoints.
+    # `admin` is required: failure alerts and notices go to that audience.
+    endpoints: dict[str, Endpoint]
+    audiences: dict[str, list[str]]
     tick: Tick
+    alerts: AlertSettings = AlertSettings()
 
-    @field_validator("telegram_targets")
+    @model_validator(mode="before")
     @classmethod
-    def _targets(cls, targets: dict[str, str]) -> dict[str, str]:
-        bad = [n for n in targets if not re.fullmatch(r"[a-z][a-z0-9_]*", n)]
+    def _old_targets(cls, data: object) -> object:
+        if isinstance(data, dict) and "telegram_targets" in data:
+            raise ValueError(
+                "telegram_targets: replaced by `endpoints` (a name per chat or folder) and "
+                "`audiences` (who reads, as lists of endpoints); see docs/architecture.md, "
+                "'Delivery'"
+            )
+        return data
+
+    @field_validator("endpoints")
+    @classmethod
+    def _endpoints(cls, endpoints: dict[str, Endpoint]) -> dict[str, Endpoint]:
+        bad = [n for n in endpoints if not re.fullmatch(_NAME, n)]
         if bad:
-            raise ValueError(f"{', '.join(bad)}: a target name is snake_case")
-        secrets = [s for s in targets.values() if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", s)]
-        if secrets:
-            raise ValueError(f"{', '.join(secrets)}: not a Secret Manager secret name")
-        if "admin" not in targets:
-            raise ValueError("admin is required: failure alerts and notices go to that chat")
-        return targets
+            raise ValueError(f"{', '.join(bad)}: an endpoint name is snake_case")
+        return endpoints
+
+    @model_validator(mode="after")
+    def _audiences(self) -> Project:
+        bad = [n for n in self.audiences if not re.fullmatch(_NAME, n)]
+        if bad:
+            raise ValueError(f"audiences: {', '.join(bad)}: an audience name is snake_case")
+        for name, members in self.audiences.items():
+            where = f"audiences.{name}"
+            if not members:
+                raise ValueError(f"{where}: lists no endpoint")
+            unknown = [m for m in members if m not in self.endpoints]
+            if unknown:
+                raise ValueError(
+                    f"{where}: no endpoint {', '.join(unknown)} (endpoints: "
+                    f"{', '.join(sorted(self.endpoints))})"
+                )
+            if len(set(members)) != len(members):
+                raise ValueError(f"{where}: an endpoint is listed twice")
+            sinks = [m for m in members if self.endpoints[m].is_sink]
+            if len(sinks) > 1:
+                raise ValueError(
+                    f"{where}: at most one sink ({', '.join(sinks)}), so a link in a text has "
+                    "one meaning"
+                )
+        admin = self.audiences.get("admin")
+        if admin is None:
+            raise ValueError("audiences: admin is required: failure alerts and notices go there")
+        if not any(not self.endpoints[m].is_sink for m in admin):
+            raise ValueError("audiences.admin: needs a message endpoint (a Telegram chat)")
+        return self
 
     @field_validator("timezone")
     @classmethod
@@ -200,10 +304,19 @@ class Project(_Strict):
         """The default anchor of a run on `day`: the day before it with `yesterday`."""
         return day - timedelta(days=1 if self.anchor == "yesterday" else 0)
 
-    def telegram_env(self, target: str) -> str:
-        """The environment variable that holds a target's chat id in the job: its secret's name
-        in upper case with `_` for `-` (`telegram-chat-id` is `TELEGRAM_CHAT_ID`)."""
-        return self.telegram_targets[target].upper().replace("-", "_")
+    def message_endpoints(self, audiences: Iterable[str]) -> list[str]:
+        """The endpoints that receive messages in these audiences, each once, in order."""
+        found = [e for a in audiences for e in self.audiences[a] if not self.endpoints[e].is_sink]
+        return list(dict.fromkeys(found))
+
+    def sink_endpoints(self, audiences: Iterable[str]) -> list[str]:
+        """The sinks (Drive) of these audiences, each once, in order."""
+        found = [e for a in audiences for e in self.audiences[a] if self.endpoints[e].is_sink]
+        return list(dict.fromkeys(found))
+
+    def audience_of(self, endpoint: str, audiences: Iterable[str]) -> str | None:
+        """The first of these audiences that lists the endpoint."""
+        return next((a for a in audiences if endpoint in self.audiences[a]), None)
 
     def week_start(self, day: date) -> date:
         """The first day of the week that holds `day`."""

@@ -16,6 +16,7 @@ from PIL import Image
 
 from hari_lari_analytics.analysis.queries import QueryContext
 from hari_lari_analytics.orchestration import report_cli
+from hari_lari_analytics.presentation import visuals
 from hari_lari_analytics.presentation.builder import (
     BuildError,
     DataResolver,
@@ -25,13 +26,14 @@ from hari_lari_analytics.presentation.builder import (
 )
 from hari_lari_analytics.presentation.components import load_components
 from hari_lari_analytics.presentation.outputs import png_pages
-from hari_lari_analytics.presentation.outputs.telegram import fill_drive_url
+from hari_lari_analytics.presentation.outputs.png import PHOTO_LONG_SIDE, PNG_DPI, write_photo
 from hari_lari_analytics.presentation.outputs.xlsx import sheet_name
 from hari_lari_analytics.presentation.reports import (
-    DRIVE_PLACEHOLDER,
+    FILES_URL,
     expand,
     parse_report,
 )
+from hari_lari_analytics.presentation.visuals.theme import PHONE
 from hari_lari_analytics.warehouse.db import open_run
 
 from .conftest import FIXTURES
@@ -106,11 +108,11 @@ def test_the_png_is_an_a4_landscape_page(built):
     assert width > 1500
 
 
-def test_the_telegram_text_keeps_the_drive_link_for_the_deliver_step(built):
+def test_the_text_keeps_the_link_placeholder_for_the_deliver_step(built):
     text = built.texts["summary"].read_text()
     assert text.startswith("Tracer report, week 2026-W42\n")
     assert "Net Sales: 213,000 IDR (n=4)" in text and "Orders: 4 (n=4)" in text
-    assert text.rstrip().endswith(f"PDF and Excel lines: {DRIVE_PLACEHOLDER}")
+    assert text.rstrip().endswith(f"PDF and Excel lines: {FILES_URL}")
     assert len(text) <= 1024
 
 
@@ -297,44 +299,36 @@ def test_a_slot_the_filter_does_not_reach_says_so_in_its_hint(ctx):
     assert "not filtered" not in table.hint  # this slot is filtered
 
 
-# --- the Telegram limits --------------------------------------------------------------------------
+# --- the message limits ---------------------------------------------------------------------------
 
 
 def test_a_text_over_the_caption_limit_fails_the_build(ctx):
     long = {"text": "x" * 1100}
     report = make(
         text_blocks={"summary": [long]},
-        outputs={"telegram": ["summary"], "png": ["overview"]},
+        outputs={"text": ["summary"], "png": ["overview"]},
         deliver={},
     )
     with pytest.raises(
-        BuildError, match=r"text block summary has 1100 characters; Telegram takes at most 1024"
+        BuildError, match=r"text block summary has 1100 characters; a message takes at most 1024"
     ):
         run_report(report, ctx)
 
 
-def test_the_drive_link_counts_for_a_hundred_characters():
+def test_the_link_counts_for_a_hundred_characters():
     report = make()
     limit = 1024
     filler = "x" * (limit - 100 - len(" "))
-    check_length(report, "summary", f"{filler} {DRIVE_PLACEHOLDER}")  # exactly at the limit
+    check_length(report, "summary", f"{filler} {FILES_URL}")  # exactly at the limit
     with pytest.raises(BuildError, match="1025 characters"):
-        check_length(report, "summary", f"{filler}x {DRIVE_PLACEHOLDER}")
+        check_length(report, "summary", f"{filler}x {FILES_URL}")
 
 
 def test_a_block_sent_alone_may_use_the_message_limit(ctx):
-    deliver = {"telegram": [{"to": "group", "text": "summary"}]}
+    deliver = {"to": [{"audience": "admin", "text": "summary"}]}
     long = {"text": "x" * 3000}
-    report = make(
-        text_blocks={"summary": [long]}, outputs={"telegram": ["summary"]}, deliver=deliver
-    )
+    report = make(text_blocks={"summary": [long]}, outputs={"text": ["summary"]}, deliver=deliver)
     assert run_report(report, ctx).texts["summary"] == "x" * 3000
-
-
-def test_filling_in_the_drive_link():
-    text = f"Net sales: 1\n\nPDF: {DRIVE_PLACEHOLDER}\nDone"
-    assert fill_drive_url(text, "https://drive/x") == "Net sales: 1\n\nPDF: https://drive/x\nDone"
-    assert fill_drive_url(text, None) == "Net sales: 1\n\nDone"  # no bare placeholder is sent
 
 
 # --- the overflow check, end to end ---------------------------------------------------------------
@@ -447,7 +441,7 @@ def test_validate_names_the_slots_a_filter_does_not_reach(capsys, tmp_path):
 
 
 def test_schedules_lists_the_reports_that_have_one(capsys, tmp_path):
-    scheduled = tracer_spec(schedule={"cron": "0 7 * * 1"})
+    scheduled = tracer_spec(schedule={"cron": "0 5 * * 1"})
     (tmp_path / "tracer.yml").write_text(yaml.safe_dump(scheduled))
     other = {**tracer_spec(id="quiet"), "outputs": {}, "text_blocks": {}, "deliver": {}}
     (tmp_path / "quiet.yml").write_text(yaml.safe_dump(other))
@@ -455,7 +449,7 @@ def test_schedules_lists_the_reports_that_have_one(capsys, tmp_path):
     found = json.loads(capsys.readouterr().out)
     assert code == 0
     assert [(s["report"], s["cron"], s["timezone"], s["enabled"]) for s in found] == [
-        ("tracer", "0 7 * * 1", "Asia/Makassar", True)  # the project's: one tick, one zone
+        ("tracer", "0 5 * * 1", "Asia/Makassar", True)  # the project's: one tick, one zone
     ]
     code = report_cli.main(["--reports", str(tmp_path), "schedules"])
     assert "tracer" in capsys.readouterr().out and code == 0
@@ -472,3 +466,54 @@ def test_the_report_command_is_the_reporting_cli():
     scripts = tomllib.loads(Path("pyproject.toml").read_text())["project"]["scripts"]
     assert scripts["hari-lari-report"] == "hari_lari_analytics.orchestration.report_cli:main"
     assert "hari-lari-weekly" not in scripts and "hari-lari-report-legacy" not in scripts
+
+
+# --- phone pages, the photo, a report's sample size (t46) -----------------------------------------
+
+
+def phone_report(**changes):
+    spec = {
+        "page": "phone",
+        "outputs": {"photo": ["overview"], "text": ["summary"]},
+        "deliver": {"to": [{"audience": "owners", "image": "photo", "text": "summary"}]},
+        "pages": [
+            {
+                "id": "overview",
+                "title": "Overview",
+                "grid": {"columns": 12, "rows": [2]},
+                "slots": [{"component": "payment_types", "row": 1, "col": 1}],
+            }
+        ],
+    }
+    return make(**{**spec, **changes})
+
+
+def test_a_phone_report_writes_one_photo_within_telegrams_long_side(ctx, tmp_path):
+    built = build_report(phone_report(), ctx, tmp_path, GENERATED)
+    assert built.overflows == [], [o.describe() for o in built.overflows]
+    with Image.open(built.pngs["photo"]) as image:
+        width, height = image.size
+    assert width == round(PHONE.w * PNG_DPI)  # one short page: the PNG resolution
+    assert height < PHONE.h * PNG_DPI  # fitted: the row gave up what the card left empty
+
+
+def test_pages_taller_than_telegrams_long_side_are_drawn_at_a_lower_resolution(tmp_path):
+    pages = [visuals.page(size=PHONE), visuals.page(size=PHONE)]
+    with Image.open(write_photo(tmp_path / "photo.png", pages)) as image:
+        assert image.height == PHOTO_LONG_SIDE
+        assert image.width == pytest.approx(PHONE.w * PHOTO_LONG_SIDE / (2 * PHONE.h), abs=1)
+
+
+def test_the_photo_needs_its_pages():
+    with pytest.raises(ValueError, match="image: photo needs the pages of outputs.photo"):
+        phone_report(outputs={"text": ["summary"]})
+
+
+def test_a_report_sets_its_own_sample_size_rule(ctx):
+    def rules(report):
+        slot = run_report(report, ctx, GENERATED).pages[0].slots[1]
+        metrics = slot.facets[0].result.meta.metrics.values()
+        return {n for m in metrics for n in (m.min_n or {}).values()}
+
+    assert rules(make()) == {30}
+    assert rules(make(min_n=2)) == {2}
