@@ -70,8 +70,9 @@ def scopes(env: Env, key: str) -> list[str]:
 
 @pytest.mark.parametrize(
     ("clock", "slot"),
-    [("02:00", "04:00"), ("03:50", "04:00"), ("04:05", "04:00"), ("05:30", "04:00"),
-     ("05:50", "06:00"), ("06:01", "06:00"), ("23:00", "06:00")],
+    [("02:00", "04:00"), ("03:50", "04:00"), ("04:05", "04:00"), ("04:30", "04:00"),
+     ("04:50", "05:00"), ("05:30", "05:00"), ("05:50", "06:00"), ("06:01", "06:00"),
+     ("23:00", "06:00")],
 )  # fmt: skip
 def test_a_run_belongs_to_the_latest_tick_it_started_at_most_15_minutes_before(clock, slot):
     assert project().tick.slot(datetime.combine(NOW.date(), time.fromisoformat(clock))) == slot
@@ -86,7 +87,7 @@ def test_a_failing_source_alerts_once_per_tick(env):
     tick(env, reports, trigger="scheduler")
     tick(env, reports, at=NOW.replace(minute=3), trigger="scheduler")  # Cloud Run's retry
     (first,) = alerts_about(env, "failed at step: extract")
-    assert "The 06:00 tick tries again." in first
+    assert "The 05:00 tick tries again." in first
     tick(env, reports, at=AT_SIX, trigger="scheduler")
     tick(env, reports, at=AT_SIX.replace(minute=4), trigger="scheduler")
     failed = alerts_about(env, "failed at step: extract")
@@ -141,7 +142,7 @@ def test_a_data_check_error_alerts_once_per_tick_and_skips_the_reports(env, monk
     (alert,) = alerts_about(env, "failed at step: warehouse")
     assert "DataCheckError: 1 data check(s) failed" in alert
     assert "a sale line appears twice: 2 failing row(s), e.g. p1" in alert
-    assert "The 06:00 tick tries again." in alert
+    assert "The 05:00 tick tries again." in alert
     assert scopes(env, "warehouse.failed") == ["2026-10-14 04:00"]
 
 
@@ -157,7 +158,7 @@ def test_a_failed_report_alerts_once_per_tick_and_names_the_retry(env, monkeypat
     tick(env, reports, trigger="scheduler")
     tick(env, reports, at=NOW.replace(minute=3), trigger="scheduler")
     (alert,) = alerts_about(env, "report a failed at step: report")
-    assert "the renderer broke" in alert and "The 06:00 tick tries again." in alert
+    assert "the renderer broke" in alert and "The 05:00 tick tries again." in alert
 
 
 # --- the token ------------------------------------------------------------------------------------

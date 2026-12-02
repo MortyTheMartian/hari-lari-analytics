@@ -86,13 +86,52 @@ def test_due_reports_follow_the_day_and_enabled_and_only():
         due_reports(every, date(2026, 12, 1), only="tracer")
 
 
-def test_the_packaged_weekly_report_is_due_on_mondays_only():
+def test_the_packaged_reports_on_the_tick():
     from hari_lari_analytics.presentation.components import load_components
     from hari_lari_analytics.presentation.reports import load_reports
 
     reports = list(load_reports(load_components()).values())
-    assert [r.id for r in due_reports(reports, date(2026, 11, 30))] == ["weekly"]
-    assert due_reports(reports, date(2026, 12, 1)) == []
+    ids = lambda found: [r.id for r in found]  # noqa: E731
+    assert ids(due_reports(reports, date(2026, 11, 30))) == ["daily", "weekly"]  # a Monday
+    assert ids(due_reports(reports, date(2026, 12, 1))) == ["daily"]  # every other day
+    assert ids(due_reports(reports, date(2026, 12, 1), slot="04:00")) == []  # not before 05:00
+    assert ids(due_reports(reports, date(2026, 11, 30), slot="04:00")) == ["weekly"]
+    assert ids(due_reports(reports, date(2026, 11, 30), slot="05:00")) == ["daily", "weekly"]
+    assert ids(due_reports(reports, date(2026, 12, 1), slot="06:00")) == ["daily"]  # the retry
+
+
+def test_the_packaged_daily_report_runs_every_day_at_five_and_goes_to_the_admin_chat():
+    from hari_lari_analytics.presentation.components import load_components
+    from hari_lari_analytics.presentation.reports import load_reports
+
+    daily = load_reports(load_components())["daily"].spec
+    assert daily.schedule.cron == "0 5 * * *" and daily.schedule.at == "05:00"
+    assert all(cron_matches(daily.schedule.cron, date(2026, 12, d)) for d in range(1, 15))
+    assert daily.schedule.at in project().tick.times  # a tick of its own
+    (message,) = daily.deliver.to
+    assert (message.audience, message.image, message.text) == ("admin", "photo", "daily_caption")
+
+
+def test_a_report_waits_for_the_first_tick_at_or_after_its_time():
+    early = report(id="early", schedule={"cron": "0 4 * * *"})
+    five = report(id="five", schedule={"cron": "0 5 * * *"})
+    odd = report(id="odd", schedule={"cron": "30 4 * * *"})
+    every = [early, five, odd]
+    ids = lambda slot: [r.id for r in due_reports(every, WEDNESDAY, slot=slot)]  # noqa: E731
+    assert ids("04:00") == ["early"]
+    assert ids("05:00") == ["early", "five", "odd"]  # 04:30 waits for the 05:00 tick
+    assert ids("06:00") == ["early", "five", "odd"]  # the retry
+    assert ids(None) == ["early", "five", "odd"]  # by hand: the time is not read
+    assert [r.id for r in due_reports(every, WEDNESDAY, all_scheduled=True, slot="04:00")] == [
+        "early", "five", "odd",
+    ]  # fmt: skip
+
+
+def test_a_schedule_time_after_the_last_tick_is_refused():
+    with pytest.raises(ReportError, match="the last tick of the day is 06:00.*07:00 would never"):
+        report(schedule={"cron": "0 7 * * *"})
+    assert report(schedule={"cron": "0 6 * * *"}).spec.schedule.at == "06:00"
+    assert report(schedule={"cron": "5 0 * * *"}).spec.schedule.at == "00:05"
 
 
 # --- the tick times -------------------------------------------------------------------------------
@@ -106,7 +145,7 @@ def _project(**tick) -> object:
 
 def test_the_tick_times_give_the_cron_and_the_last_tick():
     tick = project().tick
-    assert tick.times == ["04:00", "06:00"] and tick.cron == "0 4,6 * * *"
+    assert tick.times == ["04:00", "05:00", "06:00"] and tick.cron == "0 4,5,6 * * *"
     assert not tick.is_last(datetime(2026, 11, 30, 4, 0, 40))
     assert tick.is_last(datetime(2026, 11, 30, 5, 50))
     assert tick.is_last(datetime(2026, 11, 30, 6, 1, tzinfo=project().tz))
@@ -130,7 +169,7 @@ def test_the_schedule_command_prints_the_one_scheduler_job():
     out = io.StringIO()
     assert pipeline_cli.main(["schedule", "--json"], out) == 0
     assert json.loads(out.getvalue()) == {
-        "job": "hari-lari-tick", "cron": "0 4,6 * * *", "timezone": "Asia/Makassar",
+        "job": "hari-lari-tick", "cron": "0 4,5,6 * * *", "timezone": "Asia/Makassar",
         "args": ["tick", "--scheduler"],
     }  # fmt: skip
 
@@ -182,6 +221,43 @@ def test_the_retry_tick_does_only_what_is_left(env):
     assert any("is up to date" in e["message"] for e in env.log())
 
 
+def test_a_report_at_five_is_left_to_the_five_oclock_tick_and_the_six_oclock_one_retries_it(env):
+    at_five = {"cron": "0 5 * * 3"}
+    reports = [report(id="a", schedule=DUE), report(id="b", schedule=at_five)]
+    AT_FIVE = NOW.replace(hour=5)
+    assert tick(env, reports, trigger="scheduler") == 0  # 04:00
+    assert steps(env) == [("extract-moka", "ok"), ("warehouse", "ok"), ("report-a", "sent")]
+    assert env.log()[0]["due"] == ["a"]
+    assert not (env.root / "reports" / "b").exists()
+    assert tick(env, reports, at=AT_FIVE, trigger="scheduler") == 0  # 05:00
+    assert steps(env)[-1] == ("report-b", "sent") and env.extract_calls == 1
+    assert [e for e in env.log() if e["step"] == "tick"][-1]["due"] == ["a", "b"]
+    sent = len(env.telegram.calls)
+    assert tick(env, reports, at=AT_SIX, trigger="scheduler") == 0  # 06:00, the last tick
+    assert len(env.telegram.calls) == sent  # both already sent, nobody told they are late
+
+
+def test_a_report_at_five_that_failed_is_not_announced_late_before_the_last_tick(env):
+    failing_source(env)
+    reports = [report(id="b", schedule={"cron": "0 5 * * 3"})]
+    assert tick(env, reports, trigger="scheduler") == 1  # 04:00: not due yet, the source failed
+    assert "report-b" not in [s for s, _ in steps(env)]
+    assert (
+        "The 05:00 tick tries again."
+        in [b.decode() for m, c, b in env.telegram.calls if c == ADMIN][0]
+    )
+    assert tick(env, reports, at=NOW.replace(hour=5), trigger="scheduler") == 1  # 05:00
+    assert steps(env)[-1] == ("report-b", "skipped")
+    assert env.telegram.sent(GROUP) == []  # the retry at 06:00 is still to come
+    assert tick(env, reports, at=AT_SIX, trigger="scheduler") == 1  # 06:00, the last
+    assert "could not be sent this morning" in env.telegram.text(GROUP, "sendMessage")
+
+
+def test_a_run_by_hand_does_not_wait_for_the_time_of_the_report(env):
+    assert tick(env, [report(id="b", schedule={"cron": "0 5 * * 3"})]) == 0  # at 04:00, by hand
+    assert steps(env)[-1] == ("report-b", "sent")
+
+
 def test_the_date_changes_which_reports_are_due_and_their_anchor(env):
     env.settings.dry_run = True
     reports = [report(id="a", schedule=DUE), report(id="b", schedule=NOT_DUE)]
@@ -210,7 +286,7 @@ def test_a_failing_source_skips_the_reports_that_need_it_and_the_warehouse_still
     assert skipped.reason == "moka did not land on 2026-10-14"
     assert env.telegram.sent(GROUP) == []
     (alert,) = [b.decode() for m, c, b in env.telegram.calls if c == ADMIN]
-    assert "failed at step: extract" in alert and "The 06:00 tick tries again." in alert
+    assert "failed at step: extract" in alert and "The 05:00 tick tries again." in alert
 
 
 def test_after_the_last_tick_a_report_not_sent_is_announced_to_its_chats(env):

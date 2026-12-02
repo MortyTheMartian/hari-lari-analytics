@@ -101,7 +101,7 @@ Agreed by the owner on 30 Nov 2026 (plan task t20), each as recommended; the des
   `DRIVE_FOLDER_ID`. An audience is a list of endpoints with at most one sink: Drive is an
   endpoint in an audience, not a report-level step. Today: `owners` (group, drive), `managers`
   (group), `admin` (admin, required); the weekly report goes to `owners`, and the managers' own
-  chat replaces `group` in `managers` when t43 names it. The names `group` and `admin` stay, so
+  chat replaces `group` in `managers` when t46 names it. The names `group` and `admin` stay, so
   the ledger's earlier records keep counting.
 - **D33. A report names audiences, never channels.** `deliver.when` stays once per report;
   `deliver.to` lists messages (audience, text, image, documents, publish). One message per chat
@@ -113,6 +113,20 @@ Agreed by the owner on 30 Nov 2026 (plan task t20), each as recommended; the des
   failed chat does not stop the others: the report ends `failed`, and the re-run sends only to
   the chats that missed it. `--to` takes an audience. Alerts and notices go as text-only
   messages to the `admin` audience; the late notice (D30) to the report's own audiences.
+
+### Daily report (D35)
+
+Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
+[architecture.md](architecture.md), sections "A day" and "Reports".
+
+- **D35. A report's time is the first tick at or after the time of its cron, and the tick gets a
+  05:00 time.** The hour and minute of a schedule were not read (D28); they now say when on a
+  due day a report is first tried, and the later ticks retry it. `tick.times` becomes 04:00,
+  05:00, 06:00 (`0 4,5,6 * * *`), still the one scheduler job `hari-lari-tick`, so the daily
+  report (`0 5 * * *`) uses none of the three free Cloud Scheduler jobs, and the weekly report
+  keeps 04:00. A time after the last tick is refused at load. A run by hand does not read the
+  time. More reports can be loaded onto the same tick the same way; a new job is only needed for
+  something that must start outside the tick's times.
 
 ### Open
 

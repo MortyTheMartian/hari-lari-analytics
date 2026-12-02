@@ -67,9 +67,15 @@ class TickOptions:
 
 
 def due_reports(
-    reports: Sequence[Report], day: date, only: str | None = None, all_scheduled: bool = False
+    reports: Sequence[Report],
+    day: date,
+    only: str | None = None,
+    all_scheduled: bool = False,
+    slot: str | None = None,
 ) -> list[Report]:
-    """The reports the tick runs for the due date `day`, by id."""
+    """The reports the tick runs for the due date `day`, by id. A scheduled tick passes its
+    `slot` (`05:00`), and a report whose cron time is later waits for a later tick; without a
+    slot (a run by hand) the time of the cron is not read."""
     scheduled = sorted((r for r in reports if r.spec.schedule is not None), key=lambda r: r.id)
     if only is not None:
         if only not in {r.id for r in scheduled}:
@@ -84,6 +90,7 @@ def due_reports(
         if r.spec.schedule is not None
         and r.spec.schedule.enabled
         and cron_matches(r.spec.schedule.cron, day)
+        and (slot is None or r.spec.schedule.at <= slot)
     ]
 
 
@@ -115,7 +122,7 @@ def run_tick(
         tick_time=p.tick.slot(now) if scheduled else None,
         retry_note=_retry_note(settings, now, last),
     )
-    due = due_reports(reports, day, options.only, options.all_scheduled)
+    due = due_reports(reports, day, options.only, options.all_scheduled, settings.tick_time)
     log.info(
         f"tick {settings.run_id}: run date {run_date}, due on {day}: "
         f"{', '.join(r.id for r in due) or 'nothing'}",

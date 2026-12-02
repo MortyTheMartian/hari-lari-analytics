@@ -96,6 +96,16 @@ def test_a_window_shorter_than_a_week_is_compared_with_the_same_weekdays():
     assert _ranges(resolve("L7D", _cal(saturday)))[1] == (date(2026, 11, 8), date(2026, 11, 14))
 
 
+def test_a_one_day_window_is_labelled_with_the_weekday_and_one_date():
+    saturday = date(2026, 11, 21)
+    one = resolve("L1D", _cal(saturday))
+    assert one.current.label == "Sat 21 Nov 2026"  # not "21 Nov 2026 – 21 Nov 2026"
+    assert one.comparison.label == "Sat 14 Nov 2026"
+    assert resolve("L2D", _cal(saturday)).current.label == "20 Nov 2026 – 21 Nov 2026"
+    # a Monday's WTD is one day long too
+    assert resolve("WTD", _cal(date(2026, 11, 16))).current.label == "Mon 16 Nov 2026"
+
+
 def test_week_to_date_compares_the_same_weekdays_a_week_earlier():
     wednesday = date(2026, 11, 18)
     w = resolve("WTD", _cal(wednesday))

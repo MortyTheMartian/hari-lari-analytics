@@ -787,7 +787,7 @@
     },
     "ScheduleSpec": {
       "additionalProperties": false,
-      "description": "When the daily tick runs a report: the day fields of `cron` decide the days it is due;\nthe minute and the hour are one number each and are not read (the tick decides the time).",
+      "description": "When the daily tick runs a report: the day fields of `cron` decide the days it is due; the\nminute and the hour are one number each and say when on those days: the report runs on the\nfirst tick (project.yml `tick.times`) at or after that time, and on the later ticks that\nretry it. A report with a time before the first tick runs on the first tick.",
       "properties": {
         "cron": {
           "title": "Cron",

@@ -3138,7 +3138,10 @@
       "params": {
         "period": "L1D"
       },
-      "schedule": null,
+      "schedule": {
+        "cron": "0 5 * * *",
+        "enabled": true
+      },
       "outputs": {
         "pdf": true,
         "png": [],

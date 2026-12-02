@@ -622,9 +622,9 @@ def test_bad_cron_expressions(cron, message):
 
 
 def test_a_schedule_has_no_time_zone_and_may_be_disabled():
-    assert report(schedule={"cron": "0 7 * * 1"}).spec.schedule.enabled
-    refuse("timezone: remove the key", schedule={"cron": "0 7 * * 1", "timezone": "Asia/Makassar"})
-    assert report(schedule={"cron": "0 7 * * 1", "enabled": False}).spec.schedule.enabled is False
+    assert report(schedule={"cron": "0 5 * * 1"}).spec.schedule.enabled
+    refuse("timezone: remove the key", schedule={"cron": "0 5 * * 1", "timezone": "Asia/Makassar"})
+    assert report(schedule={"cron": "0 5 * * 1", "enabled": False}).spec.schedule.enabled is False
 
 
 # --- the anchor -----------------------------------------------------------------------------------

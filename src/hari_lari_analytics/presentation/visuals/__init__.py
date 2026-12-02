@@ -366,12 +366,26 @@ def card_inset(size: Sequence[float], hint: bool, title: bool = True) -> tuple[f
     return CARD_PAD[0] / fw, CARD_PAD[1] / fh, head / fh
 
 
+HINT_STEP = 1.3  # the line step of a hint that wraps, in hint sizes
+
+
+def hint_lines(area: Area, hint: str) -> list[str]:
+    """The lines of a card's hint: broken to the card's width (a line break in the hint is
+    kept), so a long hint on a narrow card, a phone page, wraps instead of running over."""
+    width = max(1 - 2 * CARD_PAD[0] / area.inches[0], 0.2)
+    return [line for part in hint.strip().split("\n") for line in wrap(part, area, "hint", width)]
+
+
 def card(area: Area, title: str = "", hint: str = "") -> Area:
     """Draw a card over the area with the title and hint, as today's report does, and return the
-    area left for the visual."""
-    base.card(area.fig, area.theme.palette, *area.rect, title, hint)
-    px, py, head = card_inset(area.fig.get_size_inches(), bool(hint), bool(title))
-    rect = (area.x + px, area.y + py, area.w - 2 * px, max(area.h - head - py, 0.01))
+    area left for the visual. A hint that does not fit the width wraps, and each line after the
+    first takes room from the visual."""
+    lines = hint_lines(area, hint) if hint else []
+    base.card(area.fig, area.theme.palette, *area.rect, title, "\n".join(lines), HINT_STEP)
+    fw, fh = area.fig.get_size_inches()
+    px, py, head = card_inset((fw, fh), bool(hint), bool(title))
+    extra = max(len(lines) - 1, 0) * area.theme.size("hint") * HINT_STEP * POINT / fh
+    rect = (area.x + px, area.y + py, area.w - 2 * px, max(area.h - head - extra - py, 0.01))
     return Area(area.fig, rect, area.theme)
 
 

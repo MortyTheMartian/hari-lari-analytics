@@ -1426,7 +1426,9 @@ a share bar, whose visuals measure their content), and the page is that much sho
 at the resolution whose long side is 2560 px (Telegram scales a photo down to that), and
 `deliver.to[].image: photo` sends it. `min_n` replaces the default sample-size rule of
 project.yml for the report's queries (the daily report: 10 orders, as a day has about 25); a
-metric with its own `min_n` keeps it.
+metric with its own `min_n` keeps it. A card's hint wraps to the width of the card (a long hint
+on a phone page used to run over the edge and `--strict` failed the build); each line after the
+first takes room from the visual under it.
 
 **Repeats as built (8.5, `reports.py`).** `repeat` takes one parameter and either a list of
 values or `{ dimension, top, by, window, model }`: the `top` members of a dimension by a metric
@@ -1520,11 +1522,13 @@ deliver:
 **Schedule.** One per report; a report without one runs only on demand. Since the daily tick
 (t16, D28), the day fields of the cron decide the days a report is due (standard cron: when both
 the day of month and the day of week are restricted, either may match), in the time zone of
-`project.yml`; the tick decides the time (`tick.times` in `project.yml`). The loader refuses a
-minute or hour that is not a single number (`0 */6 * * *` would promise runs that never happen)
-and the old `timezone` key. The anchor is the report's `anchor` parameter, by default the rule
-of `project.yml` (yesterday), computed from the due date, so the weekly report due on Monday
-ends on Sunday.
+`project.yml`; the minute and hour of the cron say when on those days (D35): the report runs on
+the first tick (`tick.times` in `project.yml`) at or after that time and on the later ticks as
+its retries (the weekly report `0 4 * * 1` from 04:00, the daily report `0 5 * * *` from
+05:00). The loader refuses a minute or hour that is not a single number (`0 */6 * * *` would
+promise runs that never happen), a time after the last tick, and the old `timezone` key. The
+anchor is the report's `anchor` parameter, by default the rule of `project.yml` (yesterday),
+computed from the due date, so the weekly report due on Monday ends on Sunday.
 
 **Audiences and entries.** A report says who reads it, never how they are reached
 (docs/architecture.md, "Delivery"). `deliver.to` is a list of messages; each entry names an
@@ -1607,7 +1611,7 @@ cut-over (9.7), in `orchestration/delivery.py`; `hari-lari-pipeline tick` since 
 itself has no arguments: every start names what to run. `hari-lari-pipeline` is the image's
 entrypoint and hands every command but `tick` and `schedule` to `hari-lari-report`.
 
-`tick` is what Cloud Scheduler starts, at 04:00 and 06:00 (docs/architecture.md, "A day"): it
+`tick` is what Cloud Scheduler starts, at 04:00, 05:00 and 06:00 (docs/architecture.md, "A day"): it
 extracts each source that has not landed today, builds the warehouse when a landing run, the
 config or the image changed, and runs every report due on `--date` (default today), each on its
 own. A second tick on the same day does only what is left. `--only` limits it to one report,
@@ -1649,7 +1653,7 @@ alert and exits 1, as in plan 5.4.
 **In Google Cloud.** All reports share one Cloud Run job, so the release path keeps promoting
 exactly the live job and its dry-run twin. Since t16 one Cloud Scheduler job, `hari-lari-tick`,
 starts that Cloud Run job with the arguments `tick --scheduler` at the tick times of
-`project.yml` (`0 4,6 * * *`; a run with container overrides of the Cloud Run Admin API, so the
+`project.yml` (`0 4,5,6 * * *`; a run with container overrides of the Cloud Run Admin API, so the
 scheduler's account needs `roles/run.jobsExecutorWithOverrides` on the job instead of
 `run.invoker`). The release workflow syncs it from `hari-lari-pipeline schedule --json` after a
 successful dry run and promotion, and deletes the `hari-lari-report-<id>` jobs of 9.7 (one per

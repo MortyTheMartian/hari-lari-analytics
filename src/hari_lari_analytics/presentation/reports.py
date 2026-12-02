@@ -90,11 +90,19 @@ class FilterSpec(_Strict):
 
 
 class ScheduleSpec(_Strict):
-    """When the daily tick runs a report: the day fields of `cron` decide the days it is due;
-    the minute and the hour are one number each and are not read (the tick decides the time)."""
+    """When the daily tick runs a report: the day fields of `cron` decide the days it is due; the
+    minute and the hour are one number each and say when on those days: the report runs on the
+    first tick (project.yml `tick.times`) at or after that time, and on the later ticks that
+    retry it. A report with a time before the first tick runs on the first tick."""
 
     cron: str
     enabled: bool = True
+
+    @property
+    def at(self) -> str:
+        """The time of the cron as HH:MM."""
+        minute, hour = self.cron.split()[:2]
+        return f"{int(hour):02d}:{int(minute):02d}"
 
     @model_validator(mode="before")
     @classmethod
@@ -112,6 +120,13 @@ class ScheduleSpec(_Strict):
         problem = cron_problem(cron) or _time_problem(cron)
         if problem:
             raise ValueError(problem)
+        minute, hour = cron.split()[:2]
+        last = project().tick.times[-1]
+        if f"{int(hour):02d}:{int(minute):02d}" > last:
+            raise ValueError(
+                f"{cron!r}: the last tick of the day is {last} (tick.times in project.yml), so "
+                f"a report at {int(hour):02d}:{int(minute):02d} would never run"
+            )
         return cron
 
 
@@ -413,8 +428,9 @@ def _time_problem(cron: str) -> str | None:
     if minute.isdigit() and hour.isdigit():
         return None
     return (
-        f"{cron!r}: the minute and the hour must each be one number; the daily tick decides "
-        "the time, so a list or a range would promise runs that never happen"
+        f"{cron!r}: the minute and the hour must each be one number; the report runs on the "
+        "first tick at or after that time, so a list or a range would promise runs that never "
+        "happen"
     )
 
 

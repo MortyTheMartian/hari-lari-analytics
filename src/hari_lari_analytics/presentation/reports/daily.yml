@@ -12,6 +12,10 @@ footer: Hari Lari Cafe · Moka POS sales
 params: { period: L1D }
 page: phone
 min_n: 10  # a day has about 25 orders; at the default 30 every figure would be pale and mute
+# Every day, on the first tick at or after 05:00 (project.yml `tick.times`: 04:00, 05:00, 06:00),
+# for the day before; the 06:00 tick retries it. It shares the one scheduler job with the
+# weekly report, so it uses none of the free Cloud Scheduler jobs.
+schedule: { cron: "0 5 * * *" }
 outputs:
   pdf: true
   photo: [day, moved]
@@ -22,23 +26,42 @@ text_blocks:
     - component: day_kpis
     - insights: { top: 3 }
 insights: chart
+# To the admin chat until the owners have read one and named the audience (plan t46): then
+# `audience: managers` (its chat is named in project.yml) or `owners`, nothing else changes.
+deliver:
+  to:
+    - { audience: admin, image: photo, text: daily_caption }
 pages:
   - id: day
     title: "{{ anchor.strftime('%A %d %b %Y') }}"
     grid: { columns: 12, rows: [2.3, 3.1, 3.2, 2.2] }  # inches, roughly
     slots:
       - { component: day_kpis, row: 1, col: 1, with: { facet: { layout: grid(2x2) } } }
+      # t47 (once margins and Jibble attendance are in; docs/architecture.md, "Revamp"):
+      # - day_money_kpis, new, right under day_kpis: gross margin and margin % (with the coverage
+      #   of items that have a recipe), labour cost % of net sales, sales per labour hour; the
+      #   rows below move down one
       - { component: same_weekday_sales, row: 2, col: 1 }
       - { component: sales_through_day, row: 3, col: 1 }
+      # - staffing_by_hour, new, under sales_through_day: orders per hour as bars, staff on shift
+      #   per hour as a line (a head count, never a name, t29), last week's as ticks
       - { component: payment_types, row: 4, col: 1 }
   - id: moved
     title: What moved
     grid: { columns: 12, rows: [3.5, 2.9, 2.4, 1.5] }
     slots:
       - { component: category_changes, row: 1, col: 1 }
+      # t47: margin_changes, new, under category_changes: the items and categories that moved the
+      # gross margin, split into sales, mix and recipe cost
       - { component: net_sales_bridge, row: 2, col: 1 }
+      # t47: net_sales_bridge becomes a bridge down to what is left after labour (net sales,
+      # cost of goods, labour, contribution), its orders and AOV bars first
       - component: discount_codes
         row: 3
         col: 1
-        with: { visual: { columns: [orders, discounts, discount_rate] } }
-      - { component: data_notes, row: 4, col: 1 }
+        with: { visual: { columns: [orders, discounts, discount_rate] } }  # t47: + margin lost
+      # t47: labour_day, new, before data_notes: hours, labour cost and cost % against last week's
+      # same weekday, hours by role group, never by person
+      - { component: data_notes, row: 4, col: 1 }  # t47: + margin coverage, attendance gaps
+      # t47: the photo is at Telegram's 2560 px limit with two pages; the money and labour blocks
+      # most likely make a third page ("The money"), see docs/architecture.md

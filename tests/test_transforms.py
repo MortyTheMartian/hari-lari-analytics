@@ -448,6 +448,138 @@ def test_growth_needs_a_series_and_known_metrics(con, ctx):
         run("growth_vs_previous", weekly(con, dimensions=["bucket"]), ctx, metrics=["gross_sales"])
 
 
+# --- same_weekday -------------------------------------------------------------------------------
+
+
+def days(con, **extra) -> Result:
+    """The fourteen days up to Tue 13 Oct: sales on Mon 5 (98,000), Mon 12 (100,000), Tue 13."""
+    return q(con, model="fct_orders", dimensions=["bucket"], grain="day", window="L14D",
+             metrics=["net_sales", "orders"], **extra)  # fmt: skip
+
+
+def test_same_weekday_keeps_the_days_on_the_weekday_of_the_last_day(con, ctx):
+    out = run("same_weekday", days(con), ctx)  # the window ends on a Tuesday
+    assert [b.date() for b in out.df["bucket"]] == [date(2026, 10, 6), date(2026, 10, 13)]
+    assert col(out, "net_sales") == [0, 15_000]
+    assert [b.start for b in out.meta.buckets] == [date(2026, 10, 6), date(2026, 10, 13)]
+    assert [b.ordinal for b in out.meta.buckets] == [6, 13]  # the ordinals are kept
+    assert list(out.df.index) == [0, 1]
+
+
+def test_same_weekday_follows_the_window_not_a_fixed_weekday(con, ctx):
+    monday = Calendar(date(2026, 10, 12), date(2026, 10, 5), frozenset())
+    r = run_query(con, Query(model="fct_orders", dimensions=["bucket"], grain="day",
+                             window="L14D", metrics=["net_sales"]), REG, monday)  # fmt: skip
+    out = run("same_weekday", r, ctx)  # now a Monday: the 5th and the 12th
+    assert [b.date() for b in out.df["bucket"]] == [date(2026, 10, 5), date(2026, 10, 12)]
+    assert col(out, "net_sales") == [98_000, 100_000]
+
+
+def test_same_weekday_drops_the_total_row_and_the_prior_buckets_of_other_days(con, ctx):
+    r = days(con, totals=True, compare="prior")
+    assert r.df["is_total"].any()
+    out = run("same_weekday", r, ctx)
+    assert not out.df["is_total"].any() and len(out.df) == 2
+    assert {b.start.weekday() for b in out.meta.buckets} == {1}
+    assert {b.ordinal for b in out.meta.prior_buckets} <= {b.ordinal for b in out.meta.buckets}
+
+
+def test_same_weekday_needs_a_daily_series(con, ctx):
+    with pytest.raises(TransformError, match="same_weekday: needs a daily series, not grain week"):
+        run("same_weekday", weekly(con, dimensions=["bucket"]), ctx)
+    rows = q(con, model="fct_orders", dimensions=["payment_type"], window="full",
+             metrics=["net_sales"])  # fmt: skip
+    with pytest.raises(TransformError, match="does not work on a result of shape rows"):
+        run("same_weekday", rows, ctx)
+    with pytest.raises(TransformError, match="same_weekday: .*Extra inputs are not permitted"):
+        run("same_weekday", days(con), ctx, n=3)
+
+
+# --- running_total ------------------------------------------------------------------------------
+
+
+def hours(con, **extra) -> Result:
+    """The hours of this week with sales, 12 and 13 Oct (115,000), against the week before
+    (68,000 at 7:00, 30,000 at 8:00)."""
+    return q(con, model="fct_orders", dimensions=["hour_of_day"], window="WTD", compare="prior",
+             metrics=["net_sales", "orders"], keep_prior_only=True, **extra)  # fmt: skip
+
+
+def test_running_total_adds_up_the_hours_and_the_prior_hours_alike(con, ctx):
+    filled = run("fill_domain", hours(con), ctx)
+    out = run("running_total", filled, ctx)
+    assert col(out, "hour_of_day") == [7, 8, 9, 10, 11]
+    assert col(out, "net_sales") == [0, 0, 0, 100_000, 115_000]
+    assert col(out, "prior_net_sales") == [68_000, 98_000, 98_000, 98_000, 98_000]
+    assert col(out, "orders") == [0, 0, 0, 1, 2] and col(out, "prior_orders") == [1, 2, 2, 2, 2]
+    # the changes are recomputed from the running totals: the gap closes at 10:00 and opens at 11:00
+    assert col(out, "net_sales_delta") == [-68_000, -98_000, -98_000, 2_000, 17_000]
+    assert col(out, "net_sales_change")[3:] == [
+        pytest.approx(100_000 / 98_000 - 1), pytest.approx(115_000 / 98_000 - 1),
+    ]  # fmt: skip
+    assert col(out, "orders_delta") == [-1, -2, -2, -1, 0]
+
+
+def test_running_total_relabels_the_metric_and_no_longer_adds_up(con, ctx):
+    out = run("running_total", run("fill_domain", hours(con), ctx), ctx)
+    spec = out.meta.metrics["net_sales"]
+    assert spec.label == "Net Sales, running total" and spec.additivity == "none"
+    assert out.meta.metrics["n_orders"].label == "Orders"  # the sample size is not a running total
+    assert col(out, "n_orders") == col(run("fill_domain", hours(con), ctx), "n_orders")
+
+
+def test_running_total_takes_the_metrics_named_and_leaves_the_others(con, ctx):
+    filled = run("fill_domain", hours(con), ctx)
+    out = run("running_total", filled, ctx, metrics=["net_sales"])
+    assert col(out, "net_sales") == [0, 0, 0, 100_000, 115_000]
+    assert col(out, "orders") == col(filled, "orders") == [0, 0, 0, 1, 1]
+
+
+def test_running_total_treats_a_missing_value_as_nothing_sold(ctx):
+    r = made({"hour_of_day": [8, 9, 10], "net_sales": [5.0, np.nan, 7.0]}, ["net_sales"],
+             ["hour_of_day"], counts=())  # fmt: skip
+    out = run("running_total", r, ctx)
+    assert col(out, "net_sales") == [5, 5, 12]
+
+
+def test_running_total_keeps_total_rows_and_skips_them_in_the_sum(ctx):
+    r = made({"hour_of_day": [8, 9, None], "is_total": [False, False, True],
+              "net_sales": [5.0, 7.0, 12.0]},
+             ["net_sales"], ["hour_of_day"], counts=())  # fmt: skip
+    out = run("running_total", r, ctx)
+    assert col(out, "net_sales") == [5, 12, 12]  # the total equals the last running total
+
+
+def test_running_total_without_a_comparison_has_no_prior_columns(con, ctx):
+    r = q(con, model="fct_orders", dimensions=["hour_of_day"], window="WTD",
+          metrics=["net_sales"])  # fmt: skip
+    out = run("running_total", run("fill_domain", r, ctx), ctx)
+    assert col(out, "net_sales") == [100_000, 115_000]
+    assert not [c for c in out.df if c.startswith("prior_") or c.endswith(("_delta", "_change"))]
+
+
+def test_running_total_refuses_a_ratio_and_an_unknown_metric(con, ctx):
+    r = q(con, model="fct_orders", dimensions=["hour_of_day"], window="WTD",
+          metrics=["net_sales", "aov"])  # fmt: skip
+    with pytest.raises(
+        TransformError,
+        match=r"running_total: aov is not a summing metric of the "
+        r"result \(net_sales\)",
+    ):
+        run("running_total", r, ctx, metrics=["aov"])
+    with pytest.raises(TransformError, match="gross_sales is not a summing metric"):
+        run("running_total", r, ctx, metrics=["gross_sales"])
+    # the default leaves the ratio alone
+    assert col(run("running_total", r, ctx), "net_sales") == [100_000, 115_000]
+
+
+def test_running_total_leaves_the_input_alone(con, ctx):
+    r = run("fill_domain", hours(con), ctx)
+    before = r.df.copy()
+    run("running_total", r, ctx)
+    pd.testing.assert_frame_equal(r.df, before)
+
+
 # --- cumulative_share ---------------------------------------------------------------------------
 
 

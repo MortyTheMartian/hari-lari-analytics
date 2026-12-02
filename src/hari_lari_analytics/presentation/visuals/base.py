@@ -25,7 +25,9 @@ def change_color(p: Palette, value: float, up_is_good: bool = True) -> str:
     return p.primary if (value >= 0) == up_is_good else p.negative
 
 
-def card(fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "") -> None:
+def card(
+    fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "", hint_step: float = 1.2
+) -> None:
     fw, fh = fig.get_size_inches()
     fig.patches.append(
         FancyBboxPatch(
@@ -45,7 +47,11 @@ def card(fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "") -
     if title:
         fig.text(left, y + h - 0.032 * H / fh, title, fontsize=10, fontweight="semibold")
     if hint:
-        fig.text(left, y + h - 0.055 * H / fh, hint, fontsize=7.5, color=p.muted)
+        # a hint that wraps is one text per line: matplotlib aligns several lines on the baseline
+        # of the last one, so a text of many lines would grow upwards into the title
+        for k, line in enumerate(hint.split("\n")):
+            top = y + h - 0.055 * H / fh
+            fig.text(left, top - k * 7.5 * hint_step / 72 / fh, line, fontsize=7.5, color=p.muted)
 
 
 def chips(

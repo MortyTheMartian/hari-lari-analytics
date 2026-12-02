@@ -55,7 +55,7 @@ find the group.
 ## The pipeline (`hari-lari-pipeline tick`, `hari-lari-report run`)
 
 Since the cut-over (27 Nov 2026) one Cloud Scheduler job, `hari-lari-tick`, starts the Cloud Run
-job `hari-lari-weekly` every day at 04:00 and 06:00 WITA with the arguments `tick --scheduler`
+job `hari-lari-weekly` every day at 04:00, 05:00 and 06:00 WITA with the arguments `tick --scheduler`
 (the job keeps its old name; it runs every report). The tick extracts, builds the warehouse and
 runs the reports that are due; the reports of `src/hari_lari_analytics/presentation/reports/` are
 files, not jobs. `hari-lari-report run --report <id>` still runs one report on its own, for a
@@ -63,15 +63,17 @@ run by hand; the image also answers the old arguments (`run --report weekly ...`
 
 ### The daily tick
 
-`hari-lari-pipeline tick` is the job Cloud Scheduler starts as `hari-lari-tick`, at 04:00 and
-06:00 WITA (`tick.times` in `project.yml`). It extracts Moka unless it already landed today,
+`hari-lari-pipeline tick` is the job Cloud Scheduler starts as `hari-lari-tick`, at 04:00, 05:00
+and 06:00 WITA (`tick.times` in `project.yml`). It extracts Moka unless it already landed today,
 builds the warehouse unless today's is up to date (built by this image, from the newest landing
 and the current config files, so an upload to `config/` or a new release means a rebuild), and
-runs every report whose cron day fields match today (weekly: Mondays). On a day with nothing
-due, such as a Saturday, it only lands the data and builds the warehouse. The 06:00 tick does
-only what the 04:00 one left undone. A failing source or warehouse skips the reports that need
-it (alert: "the 06:00 tick tries again" or "this was the last tick today"); one failing report
-does not stop the others. After the 06:00 tick, a report still not sent is announced to its own
+runs every report whose cron day fields match today (weekly: Mondays; daily: every day), on
+the first tick at or after the time of its cron (weekly 04:00, daily 05:00) and again on the
+later ticks if it did not go out. On a day with nothing due yet, such as a Saturday at 04:00,
+it only lands the data and builds the warehouse. A later tick does only what the earlier ones
+left undone. A failing source or warehouse skips the reports that need it (alert: "the 05:00
+tick tries again" or "this was the last tick today"); one failing report does not stop the
+others. After the 06:00 tick, a report still not sent is announced to its own
 chats as late, and the admin gets the command that sends it:
 
 ```bash
@@ -160,8 +162,8 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
   --args=tick,--date,2026-11-30,--only,weekly --wait
 ```
 
-* **A tick failed and the next one is coming:** do nothing. The 06:00 tick retries what the
-  04:00 one left undone; the alert says so ("The 06:00 tick tries again").
+* **A tick failed and the next one is coming:** do nothing. The next tick (05:00, then 06:00)
+  retries what the earlier one left undone; the alert says so ("The 05:00 tick tries again").
 * **It says "already sent":** the ledger has a `sent` record for that report and anchor (a
   record that is not a dry run and not `--to`), or the old sent-marker exists. Use `--force`
   only if you want the group to get the report a second time.
@@ -190,7 +192,7 @@ gcloud run jobs execute hari-lari-weekly --region asia-southeast2 --project hari
 
 ### What the admin chat tells you
 
-Each alert goes once per tick (a failure: once at 04:00, once more at 06:00 if it fails again,
+Each alert goes once per tick (a failure: once at 04:00, again at 05:00 and 06:00 if it fails again,
 and never for Cloud Run's retry of a tick), once per day (a stale source, a missed tick, a late
 report) or once per week (the token). A run by hand alerts every time. The keys and the rules
 are in docs/architecture.md, "Alerts and notices".
@@ -229,9 +231,10 @@ gcloud scheduler jobs list --location asia-southeast2 --project hari-lari   # ti
 uv run --extra gcp hari-lari-runs list --data-root gs://hari-lari-data --since 2026-11-28
 ```
 
-A healthy day with nothing due leaves two ledger records from the 04:00 tick (`extract-moka`,
-`warehouse`) and none from the 06:00 one, which finds the day's landing and an up-to-date
-warehouse and does nothing. On Monday the weekly report adds `report-weekly`. (Read from
+A healthy day leaves two ledger records from the 04:00 tick (`extract-moka`, `warehouse`), one
+`report-daily` from the 05:00 tick and none from the 06:00 one, which finds the day's landing,
+an up-to-date warehouse and both reports sent, and does nothing. On Monday the weekly report
+adds `report-weekly` at 04:00. (Read from
 `tick.py`; the ledger of Saturday 28 Nov is the first live check of it.)
 
 **Rolling back across it.** `deploy/release.sh rollback` promotes `bd35ece9d9f7`, the last image
@@ -336,10 +339,14 @@ merge to main -> build image <commit> -> smoke test -> push -> dry run (hari-lar
   and has no scheduler. If it fails, the live job still runs the old image and the workflow
   fails; read the execution log in Cloud Run.
 * **The scheduler jobs** follow the promoted image. An image with the tick
-  (`hari-lari-pipeline schedule --json`) gets the one job `hari-lari-tick`, `0 4,6 * * *`
+  (`hari-lari-pipeline schedule --json`) gets the one job `hari-lari-tick`, `0 4,5,6 * * *`
   WITA, started with `tick --scheduler`, and the `hari-lari-report-*` jobs are deleted. An image
   from before the tick gets its `hari-lari-report-<id>` jobs back and `hari-lari-tick` is
   deleted. Other scheduler jobs are left alone. By hand: `deploy/release.sh schedules [tag]`.
+  The release of the daily report (t46, D35) changes the cron of `hari-lari-tick` from
+  `0 4,6 * * *` to `0 4,5,6 * * *`; check it with `gcloud scheduler jobs describe hari-lari-tick
+  --location asia-southeast2 --project hari-lari`, and the next morning for a `report-daily`
+  record from the 05:00 tick in `hari-lari-runs list`.
 * **Rolling back:** Actions > Release > Run workflow > `rollback`, or by hand
   `deploy/release.sh rollback` (previous release) or `deploy/release.sh rollback <tag>`. A
   rollback also syncs the scheduler jobs of the image it goes back to, so it needs `docker`.

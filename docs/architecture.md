@@ -260,7 +260,7 @@ two sources reads a cross-source mart.
 
 ## A day
 
-At 04:00 WITA (D27), Cloud Scheduler starts the job `hari-lari-pipeline tick` (D22), so the
+From 04:00 WITA (D27), Cloud Scheduler starts the job `hari-lari-pipeline tick` (D22), so the
 weekly report keeps its hour. The tick's run date is the local date it started on. It:
 
 1. extracts each source that has no landing run for the run date yet, one after the other;
@@ -277,12 +277,13 @@ that already landed, rebuilds the warehouse only when a landing run changed, and
 that was already sent. Re-running a day is therefore safe: run the tick again, without
 `--force`.
 
-**The retry tick** (D27): the same scheduler job fires at 04:00 and 06:00 (`0 4,6 * * *`). The
-06:00 tick does only what the 04:00 tick left undone, which on a good day is nothing (one ledger
+**The retry ticks** (D27, D35): the same scheduler job fires at 04:00, 05:00 and 06:00
+(`0 4,5,6 * * *`; D27 had 04:00 and 06:00, the 05:00 tick came with the daily report). A later
+tick does only what the earlier ones left undone, which on a good day is nothing (one ledger
 read, well under a minute of Cloud Run). It is still one scheduler job, so no free job is used
-up. The tick times are listed once, in `project.yml` (`tick: { times: ["04:00", "06:00"] }`):
-`deploy/` builds the scheduler's cron from them, and a tick knows from them whether it is the
-last of the day.
+up: the daily report did not need a job of its own. The tick times are listed once, in
+`project.yml` (`tick: { times: ["04:00", "05:00", "06:00"] }`): `deploy/` builds the scheduler's
+cron from them, and a tick knows from them whether it is the last of the day.
 
 - **Built in t16** (`orchestration/tick.py`, `hari-lari-pipeline tick`): as above. The tick
   rebuilds the warehouse when a landing run, a config file or the image changed. Cloud Run
@@ -296,12 +297,17 @@ last of the day.
 
 A report with a `schedule` is due on a date when the day-of-month, month and day-of-week fields
 of its cron match that date in the project time zone (standard cron: when both day fields are
-restricted, either may match). Minute and hour are not read: the tick decides the time. The
-anchor is computed from the due date as today (`anchor: yesterday` is the day before the due
-date). `enabled: false` keeps a report off the tick (D28).
+restricted, either may match). The anchor is computed from the due date as today
+(`anchor: yesterday` is the day before the due date). `enabled: false` keeps a report off the
+tick (D28).
 
 - **Hour and minute** must each be a single number, or the loader refuses the report:
-  `0 */6 * * *` would promise times that never happen.
+  `0 */6 * * *` would promise times that never happen. They say when on a due day (D35): the
+  report runs on the first tick at or after that time, and on the later ticks as its retries.
+  The weekly report (`0 4 * * 1`) is attempted at 04:00, 05:00 and 06:00; the daily report
+  (`0 5 * * *`) at 05:00 and 06:00. A time before the first tick means the first tick; a time
+  after the last tick is refused, since that report would never run. A run by hand
+  (`--date`, `--only`, no `--scheduler`) does not read the time.
 - **The per-report `timezone` key goes**, refused with a hint, because the one tick runs in the
   project time zone.
 - **No catch-up.** A report is sent only by the ticks of its due date. One that did not go out
@@ -329,11 +335,12 @@ D30:
 
 - **A source that fails** (an HTTP error after the client's retries, a timeout, a failed check)
   does not land; the other sources still land. The admin gets one alert per failure and tick:
-  at 04:00 it says that the 06:00 tick retries, at 06:00 that this was the last try.
+  at 04:00 it says that the 05:00 tick retries, at 05:00 that the 06:00 tick does, at 06:00 that
+  this was the last try.
 - **The warehouse is built anyway**, from the newest good landing run of each source; its run
   context records the landing date of each source.
 - **A due report runs only when every source it needs landed on the run date.** Otherwise it is
-  `skipped` with the reason, and the 06:00 tick tries again. Reports that do not need the failed
+  `skipped` with the reason, and the next tick tries again. Reports that do not need the failed
   source run as usual. There is no fallback to an older landing run: the weekly report on
   Sunday's run would miss Sunday.
 - **A data test of severity error fails the warehouse build:** no report runs, the admin gets
@@ -621,8 +628,8 @@ sent once per key and scope.
 - **The tick scope** is the run date and the scheduled tick the run belongs to (project.yml
   `tick.times`; a run belongs to the latest time it started at most 15 minutes before):
   `2026-11-30 04:00`. Cloud Run's retry of a failed 04:00 tick therefore stays silent, while
-  the 06:00 tick alerts again and ends with "This was the last tick today." instead of "The
-  06:00 tick tries again." A failure alert of a report in a tick names the retry too. A run by
+  the 05:00 tick alerts again, as does the 06:00 one, which ends with "This was the last tick
+  today." instead of "The 06:00 tick tries again." A failure alert of a report in a tick names the retry too. A run by
   hand is its own scope (`run <run id>`), so each one alerts.
 - **The record** of a key is `alerts/<key>.json` under the data root: its last 20 scopes, the
   run and the text of the last send. An alert that did not reach every admin chat is not
@@ -672,6 +679,114 @@ counting.
 - **Not part of t21:** the alerts module with its keys and de-duplication (built in t22,
   "Alerts and notices"); the stock alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
   and they are the same as before.
+
+## Reports
+
+The reports in `src/hari_lari_analytics/presentation/reports/` are YAML files (their format is in
+[components.md](components.md)); this section is the design of the ones that need a decision
+about what to show. The weekly report and the stock alert are described where they were built.
+
+### The daily report (plan t46, t47)
+
+**What it is.** `reports/daily.yml`, built by the tick every morning for the day before, and
+compared with the same weekday one week earlier: on a Tuesday the report is for Monday and the
+comparison is last week's Monday (anchor = yesterday, comparison = anchor minus 7 days, never the
+previous day). It is one phone photo of two pages with a short caption, and a PDF.
+
+**When and to whom.** `schedule: { cron: "0 5 * * *" }`: due every day, sent by the 05:00 tick,
+retried by the 06:00 one (D35). It is delivered to the `admin` audience until the owners have read
+one and named the audience: then `audience: managers` (whose chat replaces `group` in
+`project.yml`) or `owners`, and nothing else changes.
+
+**The sections, uneven on purpose.** Three are detailed and answer the question of the morning
+("was yesterday good, and why"); the rest are one block each.
+
+| # | Section | Component | Weight | What it answers |
+| --- | --- | --- | --- | --- |
+| a | Headline | `day_kpis` | detailed | Net sales, orders, AOV and items sold against last week's same weekday, absolute and percent, with the sentences of what moved net sales and the AOV |
+| a2 | The last 8 same weekdays | `same_weekday_sales` | brief | Is the day inside its normal range? Holidays and closures marked (not in the first proposal: one day against one other day says little without it) |
+| b | Net sales through the day | `sales_through_day` | detailed | Where the gap to last week opened: the running total by hour, with last week's as ticks (the first proposal had net sales and orders per hour; a running total shows the same story in one line) |
+| d | Payments | `payment_types` | brief | The payment mix and its change; the order-type mix is not built |
+| c | What moved: categories | `category_changes` | detailed | The categories that gained or lost most, as figure and bar around zero, with items sold |
+| c2 | What moved: orders and AOV | `net_sales_bridge` | brief | The change of net sales split exactly into the effect of the orders and of the AOV |
+| e | Discounts | `discount_codes` | brief | Discount codes with orders, discounts given and discount rate; always shown, there is no threshold yet, and refunds and voids are not in it |
+| g | Data notes | `data_notes` | brief | A holiday, closure, partial day or late extraction on either day, so that a comparison that is not like for like is not read as a trend |
+
+Left out so far: the items that moved (the categories only), the pointer to low stock (f, only a
+pointer to `stock_alert`), month to date, targets, labour and margin (t47, below). The caption has
+the day, the four key figures and the top three insight sentences.
+
+**Open choices for the owner** (t46): the sections to keep or cut; the thresholds (the discount
+section, the size below which a figure is pale: `min_n: 10`, a day has about 25 orders); the
+audience; the time (05:00 is set, and moves by editing one cron); and how a closed day or a day
+with no comparison day is reported. Today a closed day builds a report whose cards each say "No
+sales in this period"; the choices are a short note instead, or no report (`deliver.when`).
+
+**Built with it.** The windows (`L1D` compares with the same weekday last week), the transforms
+`same_weekday` and `running_total`, `highlight: { last: true }` and `delta_bars` of the table, the
+`phone` page, `outputs.photo`, and a report's own `min_n` (docs/components.md).
+
+#### Revamp once margins and Jibble attendance are in (t47)
+
+The daily report is meant to become the operative daily P&L: what the day sold, what it cost to
+make and to staff, and what was left. Nothing below exists yet; the drafted places are marked
+with `t47` comments in `reports/daily.yml` and here, so the revamp is a matter of filling slots,
+not of redesigning the report. It needs the ops mart (t30) and the margin views (t33), and the
+personal-data rules of t29 apply: hours and costs, never an employee's name.
+
+The order of the page, with the new blocks where they would go (each against the same weekday
+one week earlier, like everything else):
+
+<!-- t47 revamp, page "The day", after the headline:
+     "The day in money": a second row of key figures under day_kpis, same 2x2 or 1x4 card grid.
+       gross margin (IDR) and margin % of net sales, labour cost % of net sales, sales per labour
+       hour. Cards say "coverage 87%" when only part of the items have a recipe (a margin
+       figure without its coverage is not shown). Component: day_money_kpis (new).
+     Open: the headline stays net sales first; the P&L order (sales, cost of goods, labour,
+       what is left) may replace the four cards once the owners say which numbers they act on. -->
+
+1. **The day** (page 1): headline (`day_kpis`); *revamp:* the day in money (margin, labour cost %,
+   sales per labour hour, with coverage); the last 8 same weekdays; net sales through the day.
+
+<!-- t47 revamp, after `sales_through_day`:
+     "Staff against orders by hour": orders per hour as bars and the staff on shift per hour as
+       a line under them, one hour axis, opening hours only. Answers: were we short-handed at the
+       peak, over-staffed in the dead hours. Jibble gives clock-in and clock-out; the count per
+       hour is a head count, not names. Component: staffing_by_hour (new, from the ops mart).
+       Same weekday last week as ticks, as in sales_through_day. -->
+
+2. *Revamp:* staff on shift next to orders per hour, then the payments block as today.
+
+<!-- t47 revamp, page "What moved", after `category_changes`:
+     "What moved margin": the items and categories that moved the gross margin against last
+       week's same weekday, in IDR, like category_changes but on margin, with the effect split
+       into sales (more or fewer units), mix (cheaper or dearer items) and cost (recipe cost
+       changed). Component: margin_changes (new, on the margin views of t33).
+     `net_sales_bridge` becomes a profit bridge: net sales change, then cost of goods, then labour,
+       then what is left (contribution after labour). Keeps the orders/AOV split as its first
+       two bars. -->
+
+3. **What moved** (page 2): categories (`category_changes`); *revamp:* what moved margin; the
+   bridge of net sales (`net_sales_bridge`), *revamp:* extended to a bridge down to what is left
+   after labour; discounts (*revamp:* with the margin the discounts cost).
+
+<!-- t47 revamp, before `data_notes`:
+     "Labour": hours worked, labour cost and labour cost % against last week's same weekday, and
+       the hours of the day by role group (kitchen, floor), never by person. One line each.
+       Component: labour_day (new).
+     `data_notes` gets two kinds of note: margin coverage ("14 of 62 items sold have no recipe,
+       share of sales 6%") and Jibble gaps ("2 shifts without a clock-out, hours estimated"). A
+       day with a gap in the attendance data shows the labour block pale, as a small sample is. -->
+
+4. *Revamp:* a labour block; the data notes, with margin coverage and attendance gaps.
+
+**Things to decide in t47, noted now.** (1) The photo is already at Telegram's limit of 2,560 px
+on its long side (568 × 2,559 for the two pages); more rows in the same photo mean a narrower
+picture and smaller text. The money and labour blocks therefore probably belong on a third page,
+which needs either a page only in the PDF or a second photo in `outputs` (a code change, as
+`outputs.photo` draws one image today). (2) Whether the labour block goes to the managers or only
+to the owners, since labour cost is a different kind of number from sales. (3) Which sections the
+owners reported not reading (t44) are cut to make room.
 
 ## Frontend
 

@@ -44,10 +44,12 @@ reference_date: 2026-11-22
 
 # The daily tick (`hari-lari-pipeline tick`): the local times Cloud Scheduler starts it, the
 # first run and its retries. They share the minute, because deploy/ builds the one scheduler
-# job's cron from them (`0 4,6 * * *`). A retry does only what the earlier tick left undone; the
-# last one of the day also tells a report's chats that it is late.
+# job's cron from them (`0 4,5,6 * * *`). A retry does only what the earlier tick left undone; the
+# last one of the day also tells a report's chats that it is late. A report runs on the first
+# tick at or after the time of its `schedule.cron` (the weekly report at 04:00, the daily report
+# at 05:00), so a tick time is also a time a report can be sent at.
 tick:
-  times: ["04:00", "06:00"]
+  times: ["04:00", "05:00", "06:00"]
 
 # The ops alerts to the admin audience. A source is stale when its newest record (the newest
 # sale, for Moka) is more than `stale_after_days` days before the tick's date: at 2, one closed

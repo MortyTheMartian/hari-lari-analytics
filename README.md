@@ -130,10 +130,11 @@ API, check the data, build the report, store the files, upload to Google Drive, 
 Telegram); `--scheduled` runs every report with a `schedule` on one extraction. Useful options:
 `--dry-run` (sends nothing), `--to admin` (private run to the admin audience's chat), `--anchor
 YYYY-MM-DD`, `--force`. In the cloud the daily tick runs them: `hari-lari-pipeline tick`
-extracts, builds the warehouse and runs every report due that day (the weekly one on Mondays),
+extracts, builds the warehouse and runs every report due that day (the weekly one on Mondays, the daily one every day),
 in the Cloud Run job `hari-lari-weekly`, started by the Cloud Scheduler job `hari-lari-tick` at
-04:00 and 06:00 in Bali (the 06:00 tick retries what failed). The runbook (`docs/runbook.md`) explains the options, the files it writes and what each
-alert means, and how a merge to `main` is released: `deploy/release.sh` builds the image, runs
+04:00, 05:00 and 06:00 in Bali (the weekly report goes at 04:00, the daily report at 05:00; the
+later ticks retry what failed). The runbook (`docs/runbook.md`) explains the options, the files
+it writes and what each alert means, and how a merge to `main` is released: `deploy/release.sh` builds the image, runs
 it as a cloud dry run, only then points the live job at it and syncs the scheduler jobs
 (GitHub Actions with Workload Identity Federation, see "Release path" there).
 

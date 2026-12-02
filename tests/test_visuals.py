@@ -11,18 +11,21 @@ import matplotlib
 import pytest
 import yaml
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
+from pydantic import ValidationError
 
 from hari_lari_analytics.analysis.queries import QueryContext
-from hari_lari_analytics.presentation import visuals
+from hari_lari_analytics.presentation import layouts, visuals
 from hari_lari_analytics.presentation.components import (
     ComponentError,
     load_components,
     parse_component,
 )
 from hari_lari_analytics.presentation.facets import run_facets
-from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, TOKENS
+from hari_lari_analytics.presentation.visuals import base, charts
+from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, PHONE, TOKENS
 from hari_lari_analytics.warehouse.db import connect
 
 from .api_fixture import api_tables
@@ -258,6 +261,140 @@ def test_a_filled_table_spreads_its_rows_over_the_area(ctx):
     assert table_height(True) == pytest.approx(0.9)
 
 
+def delta_bars(fig) -> list[tuple[float, tuple[float, ...]]]:
+    """(width, colour) of every bar of the delta columns, one axes per row, in row order; a
+    row without a bar gives (0, ())."""
+    bars = []
+    for ax in fig.axes[1:]:  # the first axes is the table's
+        bars += [(p.get_width(), to_rgb(p.get_facecolor())) for p in ax.patches] or [(0, ())]
+    return bars
+
+
+def table_with_delta_bars(ctx, deltas=None):
+    result = with_comparison(run_facets(component(CASES["table"], "table"), ctx)[0].result, 500)
+    if deltas is not None:
+        result = result.replace(result.df.assign(orders_delta=deltas))
+    fig = visuals.page()
+    options = {"columns": ["orders"], "delta_bars": ["orders"]}
+    visuals.draw("table", options, visuals.Area(fig, (0.05, 0.05, 0.9, 0.9)), result)
+    FigureCanvasAgg(fig).print_png(io.BytesIO())
+    return fig
+
+
+def test_delta_bars_draw_the_difference_around_zero_one_per_row_and_none_for_the_total(ctx):
+    fig = table_with_delta_bars(ctx)  # orders_delta is a third of the orders on every row
+    bars = delta_bars(fig)
+    assert [w for w, _ in bars[:-1]] == pytest.approx([2 / 3, 1 / 3, 1 / 3, 1 / 3, 1 / 3])
+    assert bars[-1] == (0, ())  # the total closes the table without a bar
+    assert len({c for _, c in bars[:-1]}) == 1  # all up: one colour
+    assert {tuple(ax.get_xlim()) for ax in fig.axes[1:]} == {fig.axes[1].get_xlim()}  # one scale
+    assert fig.axes[1].get_xlim()[1] == pytest.approx(2 / 3 * 1.05)
+
+
+def test_a_delta_bar_goes_left_and_in_the_bad_colour_when_the_metric_fell(ctx):
+    fig = table_with_delta_bars(ctx, deltas=[2.0, -1.0, 0.0, 1.0, -2.0, 0.0])
+    bars = delta_bars(fig)
+    assert [w for w, _ in bars] == [2.0, -1.0, 0, 1.0, -2.0, 0]  # a zero draws no bar
+    palette = DEFAULT_THEME.palette
+    up, down = to_rgb(palette.primary), to_rgb(palette.negative)
+    assert [c for _, c in bars[:5]] == [up, down, (), up, down]  # orders: up is good
+
+
+def test_delta_bars_leave_the_text_of_small_rows_alone_but_draw_their_bar(ctx):
+    comp = component(CASES["table"], "table")
+    result = with_comparison(run_facets(comp, ctx)[0].result, 5)  # every sample is small
+    fig = visuals.page()
+    options = {"columns": ["orders"], "delta_bars": ["orders"]}
+    visuals.draw("table", options, visuals.Area(fig, (0.05, 0.05, 0.9, 0.9)), result)
+    assert len([ax for ax in fig.axes[1:] if ax.patches]) == 5  # a small row still gets its bar
+    muted = DEFAULT_THEME.color("muted")
+    small = [t for t in texts(fig) if "n=" in t.get_text()]
+    assert small and all(t.get_color() == muted for t in small)
+
+
+def test_a_highlight_names_the_largest_or_the_last_bar():
+    values = [5.0, 9.0, 3.0, 7.0]
+    assert charts._highlighted(values, None) == set()
+    assert charts._highlighted(values, charts.Highlight(top=2)) == {1, 3}
+    assert charts._highlighted(values, charts.Highlight(last=True)) == {3}
+    assert charts._highlighted(values, charts.Highlight(top=1, last=True)) == {1, 3}
+    assert charts._highlighted(values, charts.Highlight(top=1, last=False)) == {1}
+    assert charts._highlighted([], charts.Highlight(last=True)) == set()
+    with pytest.raises(ValidationError, match="highlight needs top or last"):
+        charts.Highlight()
+
+
+@pytest.mark.parametrize("visual", ["bar_trend", "hbar"])
+def test_highlight_last_colours_only_the_last_bar(visual, ctx):
+    text = CASES[visual].replace("highlight: {top: 2}", "highlight: {last: true}")
+    text = text.replace("highlight: {top: 1}", "highlight: {last: true}")
+    assert "last: true" in text
+    fig = render(component(text, visual), ctx)
+    bars = [p for ax in fig.axes for p in ax.patches if p.get_width() * p.get_height() > 0]
+    mark = to_rgb(DEFAULT_THEME.color("highlight"))
+    marked = [i for i, p in enumerate(bars) if to_rgb(p.get_facecolor()) == mark]
+    assert marked == [len(bars) - 1]
+
+
+def test_a_hint_that_fits_stays_on_one_line_and_costs_the_visual_nothing():
+    fig = visuals.page()
+    area = visuals.Area(fig, (0.05, 0.1, 0.9, 0.5))
+    before = layouts.texts_of(fig)
+    inner = visuals.card(area, "Title", "Net sales in IDR")
+    assert [t.get_text() for t in layouts.drawn_texts(fig, before)] == ["Title", "Net sales in IDR"]
+    px, py, head = visuals.card_inset(fig.get_size_inches(), True)
+    assert inner.h == pytest.approx(area.h - head - py)
+
+
+HINT = (
+    "Net sales in IDR, orders below · the day of the report highlighted · "
+    "not filtered by Payment type, Order type or Category"
+)
+
+
+def test_a_hint_longer_than_a_phone_card_wraps_instead_of_running_over():
+    fig = visuals.page(size=PHONE)
+    rect = (0.05, 0.1, 0.9, 0.5)
+    before = layouts.texts_of(fig)
+    inner = visuals.card(visuals.Area(fig, rect), "Title", HINT)
+    drawn = layouts.drawn_texts(fig, before)
+    lines = [t for t in drawn if t.get_text() != "Title"]
+    assert len(lines) > 1 and " ".join(t.get_text() for t in lines) == HINT
+    assert layouts.find_overflows(fig, [("card", rect, drawn)]) == []
+    tops = [t.get_window_extent(FigureCanvasAgg(fig).get_renderer()).y1 for t in lines]
+    assert tops == sorted(tops, reverse=True)  # one under the other, downwards from the title
+    title = next(t for t in drawn if t.get_text() == "Title")
+    assert lines[0].get_position()[1] < title.get_position()[1]
+    # each line after the first takes room from the visual, never from the card's top
+    one_line = visuals.card(visuals.Area(visuals.page(size=PHONE), rect), "Title", "Short")
+    assert inner.h < one_line.h and inner.y == pytest.approx(one_line.y)
+    assert inner.y + inner.h < one_line.y + one_line.h
+
+
+def test_a_hint_wrapped_to_a_phone_card_would_have_run_over_unwrapped():
+    fig = visuals.page(size=PHONE)
+    rect = (0.05, 0.1, 0.9, 0.5)
+    before = layouts.texts_of(fig)
+    base.card(fig, DEFAULT_THEME.palette, *rect, "Title", HINT)  # the old drawing: one line
+    found = layouts.find_overflows(fig, [("card", rect, layouts.drawn_texts(fig, before))])
+    assert [f.sides for f in found] == [("right",)]
+
+
+def test_a_line_break_in_a_hint_is_kept_and_each_line_wraps_on_its_own():
+    fig = visuals.page(size=PHONE)
+    area = visuals.Area(fig, (0.05, 0.1, 0.9, 0.5))
+    assert visuals.hint_lines(area, "First\nSecond") == ["First", "Second"]
+    one = visuals.hint_lines(area, HINT)
+    assert visuals.hint_lines(area, f"{HINT}\n{HINT}") == one + one
+    assert visuals.hint_lines(area, "") == [""]
+
+
+def test_the_slot_of_a_phone_card_with_a_long_hint_leaves_less_for_the_visual_not_a_wider_card():
+    narrow = visuals.Area(visuals.page(size=PHONE), (0.05, 0.1, 0.9, 0.5))
+    wide = visuals.Area(visuals.page(), (0.05, 0.1, 0.9, 0.5))
+    assert len(visuals.hint_lines(narrow, HINT)) > len(visuals.hint_lines(wide, HINT)) == 1
+
+
 def test_a_note_sits_at_the_foot_and_leaves_the_area_above():
     fig = visuals.page()
     area = visuals.Area(fig, (0.05, 0.05, 0.9, 0.5))
@@ -330,6 +467,14 @@ visual: {type: table}
         ("{type: table, bars: [aov]}", "bars: aov is not a metric of the query"),
         ("{type: table, columns: [orders], bold: [net_sales]}", "net_sales is styled but not in"),
         ("{type: table, deltas: {orders: delta}}", "deltas needs a comparison"),
+        ("{type: table, delta_bars: [aov]}", "delta_bars: aov is not a metric of the query"),
+        ("{type: table, delta_bars: [orders]}", "delta_bars needs a comparison"),
+        (
+            "{type: table, columns: [orders], delta_bars: [net_sales]}",
+            "net_sales is styled but not in",
+        ),
+        ("{type: bar_trend, highlight: {}}", "highlight needs top or last"),
+        ("{type: hbar, highlight: {top: 0}}", "top: Input should be greater than or equal to 1"),
         ("{type: heatmap}", "does not draw a result of shape rows"),
         ("{type: bar_trend, color: '#ff0000'}", "color: Input should be"),
         ("{type: stacked_share_bar}", "must be a share"),

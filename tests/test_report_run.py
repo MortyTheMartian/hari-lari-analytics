@@ -366,10 +366,17 @@ def test_scheduled_fails_when_one_report_fails(env, monkeypatch):
 # --- the command ----------------------------------------------------------------------------------
 
 
-def test_the_packaged_weekly_report_is_scheduled_on_monday_at_four():
+def test_the_packaged_reports_are_scheduled_the_daily_at_five_and_the_weekly_on_monday_at_four():
     reports = load_reports(COMPONENTS)
-    (row,) = report_cli.schedules(reports)
-    assert row == {
+    daily, weekly = report_cli.schedules(reports)
+    assert daily == {
+        "report": "daily",
+        "cron": "0 5 * * *",
+        "timezone": "Asia/Makassar",
+        "enabled": True,
+        "args": ["run", "--report", "daily"],
+    }
+    assert weekly == {
         "report": "weekly",
         "cron": "0 4 * * 1",
         "timezone": "Asia/Makassar",
