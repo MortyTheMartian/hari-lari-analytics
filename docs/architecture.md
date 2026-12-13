@@ -45,7 +45,7 @@ separate app at the top of the repository.
 | `analysis` | the numbers: query compiler, windows, results, transforms with `decompose`, `@query` sources | `core`, `warehouse`, `semantic` |
 | `presentation` | components, facets, insight rules (D25), formats and display cells, visuals, layouts, the report engine, the renderers (PDF, PNG, XLSX, text, bundle), the semantic manifest | `core`, `warehouse`, `semantic`, `analysis` |
 | `orchestration` | the daily tick, due rules, the run ledger, idempotency, ops alerts, the CLIs that run things | everything |
-| `distribution` | channels (Telegram, later email) and publishing sinks (Drive) behind one message type | `core` |
+| `distribution` | channels (Telegram, email) and publishing sinks (Drive) behind one message type | `core` |
 | `frontend/` | static app over `bundle.json` and `reports/index.json` | reads files only |
 
 The warehouse does not import `sources`: it reads landing through the manifest each source
@@ -431,14 +431,14 @@ and de-duplication (t22, "Alerts and notices"). Until t21 is released, the live 
 has the named Telegram targets of D14 and `deliver: { telegram, drive }`.
 
 A report says who reads it; `project.yml` says how each reader is reached; `distribution` does
-the reaching. A new chat, a new audience or, later, email is config plus at most one channel
+the reaching. A new chat, a new audience or email is config plus at most one channel
 module, and never touches the report engine. Cloud Storage stays the archive; Drive is a
 publishing sink only.
 
 | Term | What it is | Where it is defined |
 | --- | --- | --- |
 | Endpoint | one named address of one kind: a Telegram chat, a Drive folder | `project.yml` `endpoints` |
-| Channel | a kind of endpoint that receives messages: Telegram, later email (t23) | `distribution` |
+| Channel | a kind of endpoint that receives messages: Telegram, email (t23) | `distribution` |
 | Sink | a kind of endpoint that receives files and returns a link: Drive | `distribution` |
 | Audience | a named group of readers, as a list of endpoints | `project.yml` `audiences` |
 | Message | what a channel sends: text, at most one image, documents, links | `distribution` |
@@ -464,7 +464,7 @@ audiences:
   admin: [admin]
 ```
 
-- **An endpoint** names exactly one kind (`telegram`, `drive`, later `email`) and the secret
+- **An endpoint** names exactly one kind (`telegram`, `email`, `drive`) and the secret
   that holds its address, by D14's naming rule. The Drive folder keeps today's
   `DRIVE_FOLDER_ID`, a plain environment variable of the job (locally in `.env`): a folder id
   is not a secret, because the folder opens only for the Google accounts it is shared with, so
@@ -563,7 +563,7 @@ class Message:
     documents: tuple[Path, ...] = ()
     links: Mapping[str, str] = {}        # placeholder -> URL, from the sinks
 
-class Channel(Protocol):                 # receives messages: Telegram, later email
+class Channel(Protocol):                 # receives messages: Telegram, email
     def send(self, address: str, message: Message) -> list[str]: ...  # the provider's message ids
 
 class Sink(Protocol):                    # receives files, returns a link: Drive
@@ -647,7 +647,7 @@ sent once per key and scope.
 ### The ledger
 
 `Delivery` gains `audience`. `target` is the endpoint name for channels and sinks alike (today
-Drive has none), and `channel` the endpoint's kind (`telegram`, `drive`, later `email`).
+Drive has none), and `channel` the endpoint's kind (`telegram`, `email`, `drive`).
 "Already delivered" stays per endpoint name, so the records of today (`group`, `admin`) keep
 counting.
 
@@ -663,7 +663,7 @@ counting.
 - **`core/project.py`** reads `endpoints` and `audiences` (`Endpoint`, `message_endpoints`,
   `sink_endpoints`) and refuses `telegram_targets` with a hint. The endpoint kinds are the
   tuples `MESSAGE_KINDS` and `SINK_KINDS`; a new kind (email, t23) is a name there and a module
-  in `distribution`.
+  in `distribution`; `email` is now in `MESSAGE_KINDS`.
 - **`presentation/reports.py`**: `deliver.to` (`DeliverEntry`, `PublishSpec`), `outputs.text`,
   `{{ files_url }}`; the old keys are refused with a hint; the checks of the design are made at
   load (audiences exist, one message per chat, at most one sink per entry, `publish` needs a
@@ -679,6 +679,45 @@ counting.
 - **Not part of t21:** the alerts module with its keys and de-duplication (built in t22,
   "Alerts and notices"); the stock alert's schedule and audience (t19); `deploy/setup.sh` still lists the job's secrets by hand,
   and they are the same as before.
+
+### Email (t23)
+
+An optional channel, built so that an audience that asks for email is config and no code. Not
+switched on: `project.yml` has no email endpoint until someone asks, so nothing sends email and
+the live job needs no new secret.
+
+| Part | What it is |
+| --- | --- |
+| `distribution/gmail.py` | `render` (a `Message` to a MIME email), `GmailChannel` (the `Channel` of kind `email`), `describe` (what a dry run shows) |
+| `distribution/oauth.py` | one Google OAuth client and refresh token for Drive and Gmail; each API asks only for its own scope |
+| `hari-lari-email` | `whoami` (may the stored token send?), `send --to <address> [--dry-run] [--eml <file>]` |
+| `hari-lari-drive auth-url` / `exchange` | the one consent, now for `drive` and `gmail.send`; the exchange refuses a token that lacks one |
+| `deploy/setup.sh email-address` | stores an endpoint's addresses as the secret `email-<name>` |
+
+- **Credentials.** The Drive OAuth client and refresh token are reused (D36). The one change is
+  the scope `gmail.send` (send only: the job cannot read a mailbox), which needs one re-consent
+  by the owner. Drive asks Google for the `drive` scope alone and Gmail for `gmail.send` alone,
+  so the Drive upload keeps working before and after the re-consent, and a token that has not
+  been re-consented fails only an email send, with a hint.
+- **The endpoint.** `owners_mail: { email: email-owners-mail }`. The secret holds one address or
+  several separated by commas, read as the variable `EMAIL_OWNERS_MAIL`. Each address gets its own
+  email: nobody sees the others and one bad address does not hide the rest. The mail goes from
+  the Google account of the token.
+- **The message becomes** a subject (the first line of the text, 120 characters at most), a plain
+  text body and an HTML body with the image on top, paragraphs from the blank lines and links
+  that can be clicked; the documents are attachments. Everything in the HTML is escaped. A
+  message over 25 MB (Gmail's limit) fails before it is sent.
+- **Delivery** is the order of a delivery above: the Drive link fills `{{ files_url }}`, an email
+  endpoint is tried even when a chat failed, and a re-run sends only to the endpoints that
+  missed the report. The ledger records `channel: email`, the endpoint name and Gmail's message
+  ids. A 429 or 5xx from Gmail is tried again three times; any other error fails the endpoint.
+- **Limits.** Telegram stays the strictest channel (D32), so the report check changes nothing.
+  Admin alerts may go by email too (an email endpoint is a message endpoint), but a failed
+  token would hide the alert it should carry; keep a Telegram chat in `admin`.
+- **Rollback.** An image from before t23 cannot read a ledger record that holds
+  `channel: email`; roll back before the first email report, or accept that the earlier
+  records of that day are skipped.
+- **To switch it on:** see docs/runbook.md, "Email".
 
 ## Reports
 

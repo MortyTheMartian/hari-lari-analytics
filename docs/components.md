@@ -1558,7 +1558,8 @@ audiences:
 
 The job reads each Telegram address from an environment variable named after its secret, upper
 case with `_` for `-` (`TELEGRAM_CHAT_ID`, `TELEGRAM_ADMIN_CHAT_ID`, the names used before), and
-the Drive folder from `DRIVE_FOLDER_ID`, a plain variable. A new chat is `deploy/setup.sh
+the Drive folder from `DRIVE_FOLDER_ID`, a plain variable. An email endpoint (`owners_mail: { email: email-owners-mail }`) holds its
+addresses, comma-separated, in a secret the same way; see docs/runbook.md, "Email". A new chat is `deploy/setup.sh
 telegram-chat <name> <chat id>`, which creates the secret, plus one endpoint line, an audience
 entry and a release. The loader refuses an entry for an audience that is not listed.
 

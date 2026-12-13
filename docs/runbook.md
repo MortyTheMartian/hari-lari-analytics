@@ -316,6 +316,53 @@ If the Drive upload fails with `invalid_grant`, the consent was revoked or expir
 when the app is still in "Testing" mode, or the password changed). Redo the consent:
 `auth-url`, open it, allow, then `exchange` with the address the browser ends up on.
 
+### Email
+
+Optional (plan t23, D36): a report can also go by email, as one more endpoint of an audience. It
+uses the Drive OAuth client and refresh token, plus the scope `gmail.send` (send only; the job
+cannot read a mailbox). Nothing sends email until an endpoint of kind `email` exists in
+`project.yml`.
+
+**Once, to allow it** (the owner; about ten minutes):
+
+1. Enable the API: `gcloud services enable gmail.googleapis.com --project hari-lari`.
+2. In the Cloud console, project `hari-lari`, Google Auth Platform, Data Access: add the scope
+   `https://www.googleapis.com/auth/gmail.send`. If the app is in "Testing" mode, the Google user
+   (harilari.bali@gmail.com) must be a test user; a testing app's refresh token expires after 7
+   days, so publish the app ("In production", no review is needed for one user) or expect
+   `invalid_grant` weekly.
+3. Redo the consent, now for Drive and Gmail: `uv run --extra gcp hari-lari-drive auth-url`, open
+   the link, **leave every box ticked**, then `hari-lari-drive exchange "<address the browser
+   ends up on>"`. It refuses a token that lacks a scope and stores nothing in that case.
+4. Check it: `uv run --extra gcp hari-lari-email whoami`. The Drive upload needs no change: it
+   asks Google for its own scope only.
+
+**Try it** (before any audience gets it):
+
+```bash
+# render only: no credential, nothing sent; --eml writes the file to open in a mail app
+uv run hari-lari-email send --dry-run --to me@example.com --text "Headline\n\nBody" \
+  --image cover.png --doc report.pdf --eml /tmp/test.eml
+# one real email
+uv run --extra gcp hari-lari-email send --to <your address> --text "Headline\n\nBody" \
+  --image cover.png --doc report.pdf
+```
+
+**To switch it on for an audience:**
+
+1. `deploy/setup.sh email-address owners_mail "a@x.com,b@y.com"` creates the secret
+   `email-owners-mail`.
+2. In `project.yml`: the endpoint `owners_mail: { email: email-owners-mail }`, and the endpoint's
+   name in the audience (`owners: [group, owners_mail, drive]`).
+3. In `deploy/setup.sh`, add `EMAIL_OWNERS_MAIL=email-owners-mail:latest` to `SECRETS` and run
+   `deploy/setup.sh job` and `dryrun-job` (otherwise the job cannot read the addresses).
+4. Release as usual; check the next report with `hari-lari-runs list`: the delivery says
+   `email owners_mail ok`. Preview first with `--to <audience>` in the admin chat or a dry run.
+
+An email that fails does not stop the chats; a re-run sends only to the endpoint that missed it.
+`invalid_grant` or a 403 from Gmail means the consent is gone: redo step 3. Alerts should keep a
+Telegram chat in `admin`, so a broken email token cannot hide its own alert.
+
 ## Release path
 
 Since 7A.8 an image reaches the Monday job only through `deploy/release.sh`, and only after a

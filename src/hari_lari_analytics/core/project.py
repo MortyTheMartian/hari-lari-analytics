@@ -157,7 +157,7 @@ class AlertSettings(_Strict):
 
 # The kinds of endpoint (docs/architecture.md, "Delivery"): a channel receives messages, a sink
 # receives files and returns a link. A new kind is a new module in `distribution` and a name here.
-MESSAGE_KINDS = ("telegram",)
+MESSAGE_KINDS = ("telegram", "email")
 SINK_KINDS = ("drive",)
 ENDPOINT_KINDS = (*MESSAGE_KINDS, *SINK_KINDS)
 _NAME = r"[a-z][a-z0-9_]*"

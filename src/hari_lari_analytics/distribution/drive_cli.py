@@ -1,4 +1,5 @@
-"""`hari-lari-drive`: one-time consent so the job can upload to Google Drive as you.
+"""`hari-lari-drive`: one-time consent so the job can use Google as you: upload to Drive and,
+since t23, send email through Gmail (one token, both scopes).
 
     hari-lari-drive auth-url              print the link to open and allow
     hari-lari-drive exchange "<URL>"      store the refresh token in Secret Manager
@@ -20,7 +21,8 @@ import urllib.parse
 import urllib.request
 
 from hari_lari_analytics.distribution import settings
-from hari_lari_analytics.distribution.drive import API, SCOPES, TOKEN_URI, drive_session
+from hari_lari_analytics.distribution.drive import API, drive_session
+from hari_lari_analytics.distribution.oauth import SCOPES, TOKEN_URI
 
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 REDIRECT_URI = (
@@ -74,6 +76,12 @@ def exchange_code(client_id: str, client_secret: str, code: str) -> dict:
         ) from None
 
 
+def missing_scopes(token: dict) -> list[str]:
+    """The scopes of `SCOPES` that Google did not grant (it lets a user untick a box)."""
+    granted = set(str(token.get("scope", "")).split())
+    return [scope for scope in SCOPES if scope not in granted]
+
+
 def store_refresh_token(token: str, project: str) -> None:
     """Add a new version of the secret through gcloud, so the token never touches a file."""
     out = subprocess.run(
@@ -110,8 +118,14 @@ def main(argv: list[str] | None = None) -> int:
             token = exchange_code(client_id, client_secret, code_from(args.redirected_url))
             if not token.get("refresh_token"):
                 raise RuntimeError("Google sent no refresh token; run auth-url again and allow")
+            missing = missing_scopes(token)
+            if missing:  # a token without a scope would fail later, at the first send
+                raise RuntimeError(
+                    f"Google did not grant {', '.join(missing)}: nothing was stored. Run "
+                    "auth-url again and leave every box ticked"
+                )
             store_refresh_token(token["refresh_token"], project or "hari-lari")
-            print("Saved. Check it with: hari-lari-drive whoami")
+            print("Saved (Drive and Gmail send). Check it with: hari-lari-drive whoami")
             return 0
         session = drive_session(
             client_id, client_secret, settings.get_secret(settings.DRIVE_REFRESH_TOKEN, project)

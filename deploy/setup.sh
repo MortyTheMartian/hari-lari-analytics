@@ -2,6 +2,7 @@
 # Phase 3: Google Cloud infrastructure for the weekly Hari Lari job. Idempotent: safe to re-run.
 # Usage: deploy/setup.sh <step>   (steps: apis bucket sa secrets registry build job alert all)
 # Phase 4 (not part of `all`): deploy/setup.sh telegram-token | telegram-chat group|admin <id>
+# Email (t23, optional): deploy/setup.sh email-address <endpoint name> <address[,address...]>
 # Phase 5 (not part of `all`): deploy/setup.sh drive-secrets   (OAuth client for the Drive upload)
 #   then DRIVE_FOLDER_ID=<folder id> deploy/setup.sh job
 # Phase 7A.8 (not part of `all`; run once, in this order, after `job`):
@@ -110,6 +111,21 @@ step_telegram_chat() { # group|admin <chat id>
   [[ "$name" == admin ]] && secret=telegram-admin-chat-id
   ensure_secret "$secret"
   printf %s "$id" | g secrets versions add "$secret" --data-file=-
+}
+
+# Email (t23): the addresses of an email endpoint are a secret like a chat id, one per endpoint,
+# named email-<name> (the job reads it as EMAIL_<NAME>). The endpoint line goes into project.yml
+# and the secret into SECRETS below, in the same change; then a release.
+step_email_address() { # <endpoint name> <address>[,<address>...]
+  local name="${1:-}" addresses="${2:-}"
+  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || { echo "usage: $0 email-address <endpoint name> <address[,address...]>"; exit 1; }
+  [[ "$addresses" =~ ^[^@[:space:],\;]+@[^@[:space:],\;]+\.[^@[:space:],\;]+([,;][^@[:space:],\;]+@[^@[:space:],\;]+\.[^@[:space:],\;]+)*$ ]] ||
+    { echo "Give one email address, or several separated by commas (no spaces)."; exit 1; }
+  local secret="email-${name//_/-}"
+  ensure_secret "$secret"; grant_secret "$secret" roles/secretmanager.secretAccessor
+  printf %s "$addresses" | g secrets versions add "$secret" --data-file=-
+  echo "Stored in $secret. Add EMAIL_${name^^}=$secret:latest to SECRETS in deploy/setup.sh,"
+  echo "the endpoint to project.yml ({ email: $secret }), then release."
 }
 
 step_registry() { # 3.8
@@ -325,6 +341,7 @@ case "${1:-}" in
   token-versions) step_token_versions ;;
   telegram-token) step_telegram_token ;;
   telegram-chat) step_telegram_chat "${2:-}" "${3:-}" ;;
+  email-address) step_email_address "${2:-}" "${3:-}" ;;
   all) for s in apis bucket sa secrets registry build job alert; do echo "== $s"; "step_$s"; done ;;
-  *) echo "usage: $0 {apis|bucket|sa|secrets|registry|build|job|alert|drive-secrets|dryrun-job|cleanup-policy|wif|report-scheduler|token-versions|all|telegram-token|telegram-chat}"; exit 1 ;;
+  *) echo "usage: $0 {apis|bucket|sa|secrets|registry|build|job|alert|drive-secrets|dryrun-job|cleanup-policy|wif|report-scheduler|token-versions|all|telegram-token|telegram-chat|email-address}"; exit 1 ;;
 esac

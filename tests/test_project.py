@@ -345,7 +345,7 @@ DRIVE = {"drive": "drive-folder-id"}
         ({"endpoints": {"group": GROUP}, "audiences": {"admin": ["group"]}}, None),
         ({"endpoints": {"Group": GROUP, "admin": ADMIN}}, "Group: an endpoint name is snake_case"),
         ({"endpoints": {"admin": {"telegram": "-1001234"}}}, "-1001234: not a Secret Manager"),
-        ({"endpoints": {"admin": {"email": "x"}}}, "an endpoint names exactly one kind"),
+        ({"endpoints": {"admin": {"sms": "x"}}}, "an endpoint names exactly one kind"),
         (
             {"endpoints": {"admin": {"telegram": "a", "drive": "b"}}},
             "an endpoint names exactly one kind",

@@ -128,6 +128,14 @@ Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
   time. More reports can be loaded onto the same tick the same way; a new job is only needed for
   something that must start outside the tick's times.
 
+- **D36 (t23). Email through the Gmail API as the owner's Google user, with the Drive OAuth
+  client and refresh token.** The consent gets the scope `gmail.send` next to `drive` (one
+  re-consent). A separate secret, client or service account was refused: a service account
+  cannot send from a personal Gmail account, and a second token is one more credential to
+  expire. Each API asks for its own scope only, so adding the scope breaks nothing before the
+  re-consent. One email per address; the subject is the first line of the text; no email
+  endpoint exists in `project.yml` until an audience asks.
+
 ### Open
 
 - **D24.** dbt-duckdb go or no-go, decided by the owner after the spike (t26).

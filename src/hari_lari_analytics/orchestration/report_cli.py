@@ -181,11 +181,12 @@ def add_job_options(parser: argparse.ArgumentParser) -> None:
 
 
 def run_services(args: argparse.Namespace, log) -> delivery.Services:
-    """The Moka extraction and the router of the endpoints (Telegram, Drive), from secrets and
-    options. Nothing is built before it is used, so a dry run needs no credential."""
+    """The Moka extraction and the router of the endpoints (Telegram, email, Drive), from secrets
+    and options. Nothing is built before it is used, so a dry run needs no credential."""
     from hari_lari_analytics.core.project import Endpoint
     from hari_lari_analytics.distribution import settings as secrets
     from hari_lari_analytics.distribution.drive import DriveSink, drive_session
+    from hari_lari_analytics.distribution.gmail import GmailChannel, gmail_session
     from hari_lari_analytics.distribution.router import Router
     from hari_lari_analytics.distribution.telegram import TelegramChannel, TelegramClient
     from hari_lari_analytics.sources.moka.cli import make_store
@@ -198,6 +199,15 @@ def run_services(args: argparse.Namespace, log) -> delivery.Services:
 
     def telegram() -> TelegramChannel:
         return TelegramChannel(TelegramClient(get(secrets.BOT_TOKEN)))
+
+    def email() -> GmailChannel:
+        return GmailChannel(
+            gmail_session(
+                get(secrets.DRIVE_CLIENT_ID),
+                get(secrets.DRIVE_CLIENT_SECRET),
+                get(secrets.DRIVE_REFRESH_TOKEN),
+            )
+        )
 
     def drive() -> DriveSink:
         return DriveSink(
@@ -225,7 +235,7 @@ def run_services(args: argparse.Namespace, log) -> delivery.Services:
             client, out, since=args.since, log=lambda m: log.info(m, step="extract")
         )
 
-    router = Router({"telegram": telegram}, {"drive": drive}, address)
+    router = Router({"telegram": telegram, "email": email}, {"drive": drive}, address)
     return delivery.Services(extract=extract, router=router)
 
 

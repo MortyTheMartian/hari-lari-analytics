@@ -15,22 +15,18 @@ import mimetypes
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol
+
+from hari_lari_analytics.distribution.oauth import DRIVE_SCOPE, Session, google_session
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
-SCOPES = ["https://www.googleapis.com/auth/drive"]
-TOKEN_URI = "https://oauth2.googleapis.com/token"
+SCOPES = [DRIVE_SCOPE]  # what the upload asks of the token (the consent asks for more: oauth.py)
 FOLDER_MIME = "application/vnd.google-apps.folder"
 TIMEOUT_SECONDS = 120
 
 
 class DriveError(RuntimeError):
     """A failed Drive call."""
-
-
-class Session(Protocol):
-    def request(self, method: str, url: str, **kwargs): ...
 
 
 def drive_session(client_id: str, client_secret: str, refresh_token: str) -> Session:
@@ -40,18 +36,7 @@ def drive_session(client_id: str, client_secret: str, refresh_token: str) -> Ses
     uploads as the user instead. The files are owned by that user and the access token is
     refreshed automatically from the refresh token.
     """
-    from google.auth.transport.requests import AuthorizedSession  # needs the `gcp` extra
-    from google.oauth2.credentials import Credentials
-
-    credentials = Credentials(
-        None,
-        refresh_token=refresh_token,
-        token_uri=TOKEN_URI,
-        client_id=client_id,
-        client_secret=client_secret,
-        scopes=SCOPES,
-    )
-    return AuthorizedSession(credentials)
+    return google_session(client_id, client_secret, refresh_token, SCOPES)
 
 
 def folder_url(folder_id: str) -> str:

@@ -32,12 +32,12 @@ class _Strict(BaseModel):
 
 class Delivery(_Strict):
     """One endpoint of a report: a chat that got the message, or the sink that published the
-    files. `channel` is the endpoint's kind (`telegram`, `drive`), `target` its name and
+    files. `channel` is the endpoint's kind (`telegram`, `email`, `drive`), `target` its name and
     `audience` the audience that reached it. Before phase C a Drive delivery had no target and
     a delivery no audience. `late_notice` is the message that tells a chat the report is late
     (it does not count as the report)."""
 
-    channel: Literal["drive", "telegram"]
+    channel: Literal["drive", "telegram", "email"]
     kind: Literal["report", "late_notice"] = "report"
     target: str | None = None
     audience: str | None = None
