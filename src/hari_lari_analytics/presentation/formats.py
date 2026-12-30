@@ -210,5 +210,16 @@ def bucket_label(start: date, end: date, grain: Grain) -> str:
     return f"{start:%d %b} – {end:%d %b}"
 
 
+def short_day(value: date) -> str:
+    """A day in a column of days, such as the first sale of an item: 05 Oct."""
+    return f"{value:%d %b}"
+
+
+def ordinal(n: int) -> str:
+    """1st, 2nd, 3rd, 4th, 11th, 21st, ..."""
+    last = "th" if n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{last}"
+
+
 def day_text(value: date | datetime) -> str:
     return f"{value:%d %b %Y}"

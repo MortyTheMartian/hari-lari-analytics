@@ -1,6 +1,6 @@
 """The port of the weekly report (plan 9.3): the components of the cover give the numbers of
-the old pandas pipeline, and `reports/weekly.yml` (9.4) has the pages, chips and footer of the
-PDF before the port. The category deep dive (9.5) is checked against the lines.
+the old pandas pipeline, and the packaged reports (daily, weekly, monthly) have their pages, whose
+content fits. The category deep dive (9.5) is checked against the lines.
 
 The page-by-page numbers were compared with the old report (`report_data.py`) until it was
 deleted at the cut-over (9.7b).
@@ -153,72 +153,43 @@ def test_the_lines_export_has_the_lines_of_the_excel_file(port):
     pd.testing.assert_frame_equal(golden.as_text(df), golden.as_text(port.lines, columns))
 
 
-# --- the weekly report (9.4): pages and chrome ----------------------------------------------------
+# --- the packaged reports: pages, chrome and room -------------------------------------------------
+
+GENERATED = datetime(2026, 11, 25, 15, 0)
+PAGES = {
+    "daily": ["day"],
+    "weekly": ["week", "menu", "next"],
+    "monthly": ["heading", "categories", "baskets", "menu", "hours"],
+}
 
 
-@pytest.fixture(scope="module")
-def weekly(port):
-    report = load_reports(COMPONENTS)["weekly"]
+@pytest.fixture(scope="module", params=sorted(PAGES))
+def packaged(request, port):
+    report = load_reports(COMPONENTS)[request.param]
     return run_report(report, port.ctx, generated=GENERATED)
 
 
-GENERATED = datetime(2026, 11, 25, 15, 0)
+def test_the_pages_of_the_packaged_reports(packaged):
+    assert [p.page.id for p in packaged.pages] == PAGES[packaged.report.id]
 
 
-def _today_pages(port: Port) -> list[tuple[str, list[tuple[str, str]], str]]:
-    """The title, chips and note of each page of the PDF before the port."""
-    first, anchor = port.first, port.ctx.calendar.anchor
-    pages = [("Sales report", [("Full history", "fill"),
-                               (f"{first:%d %b %Y} – {anchor:%d %b %Y}", "line")], "")]  # fmt: skip
-    for key in PERIODS:
-        period = port.periods[key]
-        chips = [(period.title, "fill"), (period.label, "line")]
-        if port.prior_ok(key):
-            chips.append((f"vs {period.prior_label}", "muted"))
-            note = ""
-        else:
-            chips.append(("no comparison", "muted"))
-            note = f"The prior period starts before the first sale ({first:%d %b %Y})."
-        titles = (
-            ["Overview"]
-            if port.empty(key)
-            else ["Overview", "Categories", "Items, hours & payments"]
-        )
-        pages += [(title, chips, note) for title in titles]
-    return pages
-
-
-def test_the_weekly_pages_are_todays_in_todays_order_with_todays_chips(port, weekly):
-    ours = [(p.page.title, p.chips, p.note) for p in weekly.pages]
-    assert ours == _today_pages(port)
-
-
-def test_an_empty_period_is_one_page_with_todays_message(port, weekly):
-    empty = [p.page for p in weekly.pages if p.page.empty_message]
-    expected = [k for k in PERIODS if port.empty(k)]
-    assert [p.period for p in empty] == expected
-    for page in empty:
-        assert (page.title, page.empty_message) == ("Overview", "No sales in this period")
-
-
-def test_the_footer_is_todays(port, weekly):
+def test_the_footer_says_how_far_the_data_goes(port, packaged):
     anchor = port.ctx.calendar.anchor
-    assert weekly.footer == (
+    assert packaged.footer == (
         f"Hari Lari Cafe · Moka POS sales · data through {anchor:%d %b %Y} · "
         f"generated {GENERATED:%d %b %Y %H:%M}"
     )
 
 
-def test_the_weekly_pages_fit_with_their_sentences_and_every_table_shows_all_its_rows(port, weekly):
-    """Plan 9.8: no text over its slot on any page of L14D, L6W and L3M, and no table that ends
-    in "… and n more rows" (the sentences and the tags take room from the charts)."""
+def test_every_page_fits_and_every_table_shows_all_its_rows(port, packaged):
+    """No text over its slot, with sales and without (the fixture has none in the last complete
+    month), and no table that ends in "… and n more rows"."""
     with matplotlib.rc_context(DEFAULT_THEME.rc()):
-        for page in weekly.pages:
-            fig, overflows = render_page(weekly, page, DEFAULT_THEME)
-            where = f"{page.page.id}"
-            assert [o.describe() for o in overflows] == [], where
+        for page in packaged.pages:
+            fig, overflows = render_page(packaged, page, DEFAULT_THEME)
+            assert [o.describe() for o in overflows] == [], page.page.id
             texts = [t.get_text() for t in fig.findobj(Text)]
-            assert not [t for t in texts if t.startswith("… and ")], where
+            assert not [t for t in texts if t.startswith("… and ") and t.endswith("rows")]
 
 
 # --- the category deep dive (9.5) ----------------------------------------------------------------

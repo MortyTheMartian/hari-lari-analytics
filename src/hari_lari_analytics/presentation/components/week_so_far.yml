@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: week_so_far
+title: The week so far
+description: >-
+  Net sales and orders from the first day of the week to the anchor, against the same weekdays
+  of the week before: steadier than a single day.
+query:
+  model: fct_sales_lines
+  metrics: [net_sales, orders]
+  window: WTD
+  compare: prior
+facet: { by: metric, layout: grid(1x2) }
+visual: { type: kpi_card, card: false }
+hint: "{{ meta.window.current.label }}{% if meta.compare_ok %} · vs the same days last week{% endif %}"

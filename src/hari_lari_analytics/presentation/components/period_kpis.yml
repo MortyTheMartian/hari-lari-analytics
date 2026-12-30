@@ -3,13 +3,12 @@ id: period_kpis
 title: Key figures
 description: >-
   The four KPI cards of a period's overview: net sales, orders, average order value and items
-  sold, each with its change, the prior value and a sparkline (by day for a daily window, by
-  7-day block otherwise).
+  sold, each with its change, the prior value and a sparkline by day.
 params: { period: L6W }
 query:
   model: fct_sales_lines
   dimensions: [bucket]
-  grain: spark
+  grain: day  # not `spark`: its 7-day blocks leave out the odd days of a month, also in the total
   metrics: [net_sales, orders, aov, items_sold]
   window: $period
   compare: prior

@@ -1,0 +1,16 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: google_rating
+params: {}
+facets:
+- key: google_rating
+  label: Google rating
+  metric: google_rating
+  shape: single
+  csv: |
+    google_rating,prior_google_rating,google_rating_change,google_rating_delta,google_reviews,prior_google_reviews,google_reviews_change,google_reviews_delta
+    ,,,,,,,
+- key: google_reviews
+  label: Google ratings
+  metric: google_reviews
+  same_result_as: google_rating

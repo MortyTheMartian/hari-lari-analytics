@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: page_findings
+title: What stands out
+description: >-
+  The findings of the page: the best sentences of its charts and tables, ranked by the size of
+  the change.
+params: { period: L1M }
+query:
+  model: fct_sales_lines
+  metrics: [net_sales]
+  window: $period
+visual: { type: insights, max_items: 6 }

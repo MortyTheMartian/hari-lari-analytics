@@ -35,6 +35,8 @@
                     "is_holiday",
                     "is_refund",
                     "item",
+                    "item_added_date",
+                    "item_first_sale_date",
                     "item_variant",
                     "modifier_name",
                     "modifier_option_name",
@@ -257,6 +259,8 @@
                       "is_holiday",
                       "is_refund",
                       "item",
+                      "item_added_date",
+                      "item_first_sale_date",
                       "item_variant",
                       "modifier_name",
                       "modifier_option_name",
@@ -404,6 +408,8 @@
                   "is_holiday",
                   "is_refund",
                   "item",
+                  "item_added_date",
+                  "item_first_sale_date",
                   "item_variant",
                   "modifier_name",
                   "modifier_option_name",
@@ -509,6 +515,8 @@
                   "is_holiday",
                   "is_refund",
                   "item",
+                  "item_added_date",
+                  "item_first_sale_date",
                   "item_variant",
                   "modifier_name",
                   "modifier_option_name",
@@ -660,6 +668,8 @@
                   "is_holiday",
                   "is_refund",
                   "item",
+                  "item_added_date",
+                  "item_first_sale_date",
                   "item_variant",
                   "modifier_name",
                   "modifier_option_name",
@@ -717,8 +727,12 @@
             {
               "type": "string",
               "enum": [
+                "google_rating",
                 "lines_export",
-                "notes"
+                "look_ahead",
+                "notes",
+                "to_do",
+                "unsold_items"
               ],
               "description": "a Python source (@query)"
             },
@@ -1051,6 +1065,7 @@
               "cumulative_share",
               "decompose",
               "fill_domain",
+              "first_sold",
               "growth_vs_previous",
               "per_trading_day",
               "pivot",
@@ -1058,7 +1073,8 @@
               "running_total",
               "same_weekday",
               "sort_limit",
-              "suppress_small_n"
+              "suppress_small_n",
+              "usual_level"
             ],
             "description": "a transform without options"
           },
@@ -1364,6 +1380,43 @@
             },
             "required": [
               "fill_domain"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Keep the new items: those whose first sale lies in the window, or in its last `days` days",
+            "properties": {
+              "first_sold": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "days": {
+                        "anyOf": [
+                          {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "title": "Days"
+                      }
+                    },
+                    "title": "FirstSoldOptions",
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "first_sold"
             ],
             "additionalProperties": false
           },
@@ -1724,6 +1777,37 @@
               "suppress_small_n"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Compare each day with its usual level: the average of the same weekday in the weeks before",
+            "properties": {
+              "usual_level": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "weeks": {
+                        "default": 4,
+                        "maximum": 12,
+                        "minimum": 2,
+                        "title": "Weeks",
+                        "type": "integer"
+                      }
+                    },
+                    "title": "UsualLevelOptions",
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "usual_level"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -1745,6 +1829,47 @@
       "anyOf": [
         {
           "anyOf": [
+            {
+              "type": "object",
+              "description": "The verdict of a page: the component's best sentence large on a coloured card, the next",
+              "properties": {
+                "type": {
+                  "const": "banner"
+                },
+                "empty": {
+                  "anyOf": [
+                    {
+                      "default": "No verdict: too few orders or too short a history",
+                      "title": "Empty",
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "card": {
+                  "anyOf": [
+                    {
+                      "default": true,
+                      "title": "Card",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
+            },
             {
               "type": "object",
               "description": "Bars of one metric along time (or along a dimension), with the prior period as ticks, the",
@@ -1800,6 +1925,20 @@
                       "default": true,
                       "title": "Prior",
                       "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "prior_label": {
+                  "anyOf": [
+                    {
+                      "default": "prior period",
+                      "title": "Prior Label",
+                      "type": "string"
                     },
                     {
                       "type": "string",
@@ -2471,6 +2610,82 @@
             },
             {
               "type": "object",
+              "description": "Bars along time split into the parts of a second dimension (the category groups), with the",
+              "properties": {
+                "type": {
+                  "const": "stacked_trend"
+                },
+                "metric": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Metric"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "growth": {
+                  "anyOf": [
+                    {
+                      "default": true,
+                      "title": "Growth",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "labels": {
+                  "anyOf": [
+                    {
+                      "default": true,
+                      "title": "Labels",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "events": {
+                  "anyOf": [
+                    {
+                      "default": true,
+                      "title": "Events",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
               "description": "A period card: the window, its comparison, up to three metrics with their change and a",
               "properties": {
                 "type": {
@@ -2689,6 +2904,24 @@
                     }
                   ]
                 },
+                "style": {
+                  "anyOf": [
+                    {
+                      "default": "full",
+                      "enum": [
+                        "full",
+                        "compact"
+                      ],
+                      "title": "Style",
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
                 "fill": {
                   "anyOf": [
                     {
@@ -2844,12 +3077,17 @@
             "type": "string",
             "enum": [
               "aov_drivers",
+              "basket_moved",
               "best_bucket",
+              "category_reach",
               "category_slices",
               "data_notes",
               "discount_cost",
               "discount_rate_high",
               "discount_rate_total",
+              "food_attach_moved",
+              "group_sales",
+              "group_share",
               "item_share",
               "movers",
               "net_sales_drivers",
@@ -2857,7 +3095,8 @@
               "peak_hours",
               "sales_record",
               "top_drivers",
-              "top_entries"
+              "top_entries",
+              "verdict"
             ],
             "description": "a rule of insights.yml"
           },
@@ -2968,6 +3207,60 @@
           },
           {
             "type": "object",
+            "description": "The total row of a metric moved by at least `min_abs_delta` against the comparison. (options of the rule basket_moved)",
+            "properties": {
+              "basket_moved": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metric": {
+                        "anyOf": [
+                          {
+                            "title": "Metric",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_abs_delta": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "title": "Min Abs Delta",
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "basket_moved"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
             "description": "The latest bucket of a trend is the best one (D19): the highest, or the lowest when down (options of the rule best_bucket)",
             "properties": {
               "best_bucket": {
@@ -3044,6 +3337,137 @@
             },
             "required": [
               "best_bucket"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "The groups of a breakdown that moved most against the comparison. (options of the rule category_reach)",
+            "properties": {
+              "category_reach": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metrics": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "Metrics"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "top": {
+                        "anyOf": [
+                          {
+                            "default": 2,
+                            "minimum": 1,
+                            "title": "Top",
+                            "type": "integer"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_abs_delta": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "default": {},
+                            "propertyNames": {
+                              "enum": [
+                                "idr",
+                                "idr_compact",
+                                "count",
+                                "decimal",
+                                "pct",
+                                "timestamp"
+                              ]
+                            },
+                            "title": "Min Abs Delta",
+                            "type": "object"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "skip": {
+                        "anyOf": [
+                          {
+                            "default": [
+                              "Custom Amount",
+                              "Other"
+                            ],
+                            "items": {
+                              "type": "string"
+                            },
+                            "title": "Skip",
+                            "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "category_reach"
             ],
             "additionalProperties": false
           },
@@ -3282,6 +3706,24 @@
                           }
                         ]
                       },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
                       "weight": {
                         "type": "number",
                         "exclusiveMinimum": 0
@@ -3452,6 +3894,322 @@
           },
           {
             "type": "object",
+            "description": "The total row of a metric moved by at least `min_abs_delta` against the comparison. (options of the rule food_attach_moved)",
+            "properties": {
+              "food_attach_moved": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metric": {
+                        "anyOf": [
+                          {
+                            "title": "Metric",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_abs_delta": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "title": "Min Abs Delta",
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "food_attach_moved"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "The groups of a breakdown that moved most against the comparison. (options of the rule group_sales)",
+            "properties": {
+              "group_sales": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metrics": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "Metrics"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "top": {
+                        "anyOf": [
+                          {
+                            "default": 2,
+                            "minimum": 1,
+                            "title": "Top",
+                            "type": "integer"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_abs_delta": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "default": {},
+                            "propertyNames": {
+                              "enum": [
+                                "idr",
+                                "idr_compact",
+                                "count",
+                                "decimal",
+                                "pct",
+                                "timestamp"
+                              ]
+                            },
+                            "title": "Min Abs Delta",
+                            "type": "object"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "skip": {
+                        "anyOf": [
+                          {
+                            "default": [
+                              "Custom Amount",
+                              "Other"
+                            ],
+                            "items": {
+                              "type": "string"
+                            },
+                            "title": "Skip",
+                            "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "group_sales"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "The groups of a breakdown that moved most against the comparison. (options of the rule group_share)",
+            "properties": {
+              "group_share": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metrics": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "Metrics"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "top": {
+                        "anyOf": [
+                          {
+                            "default": 2,
+                            "minimum": 1,
+                            "title": "Top",
+                            "type": "integer"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_abs_delta": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "default": {},
+                            "propertyNames": {
+                              "enum": [
+                                "idr",
+                                "idr_compact",
+                                "count",
+                                "decimal",
+                                "pct",
+                                "timestamp"
+                              ]
+                            },
+                            "title": "Min Abs Delta",
+                            "type": "object"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "skip": {
+                        "anyOf": [
+                          {
+                            "default": [
+                              "Custom Amount",
+                              "Other"
+                            ],
+                            "items": {
+                              "type": "string"
+                            },
+                            "title": "Skip",
+                            "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "group_share"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
             "description": "The groups of a breakdown that moved most against the comparison. (options of the rule item_share)",
             "properties": {
               "item_share": {
@@ -3537,6 +4295,24 @@
                             },
                             "title": "Skip",
                             "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
                           },
                           {
                             "type": "string",
@@ -3650,6 +4426,24 @@
                             },
                             "title": "Skip",
                             "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
                           },
                           {
                             "type": "string",
@@ -3868,6 +4662,24 @@
                             },
                             "title": "Skip",
                             "type": "array"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "full",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
                           },
                           {
                             "type": "string",
@@ -4235,6 +5047,87 @@
             },
             "required": [
               "top_entries"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Where the latest bucket stands among those before it: strong, normal or weak. (options of the rule verdict)",
+            "properties": {
+              "verdict": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "metric": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "Metric"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "min_buckets": {
+                        "anyOf": [
+                          {
+                            "default": 5,
+                            "minimum": 3,
+                            "title": "Min Buckets",
+                            "type": "integer"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "default": "compact",
+                            "enum": [
+                              "full",
+                              "compact"
+                            ],
+                            "title": "Style",
+                            "type": "string"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                            "description": "a parameter"
+                          }
+                        ]
+                      },
+                      "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "verdict"
             ],
             "additionalProperties": false
           }

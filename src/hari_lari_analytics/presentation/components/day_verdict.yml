@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: day_verdict
+title: The verdict
+description: >-
+  Where the day stands among the last eight of its weekday, in one sentence (strong, normal or
+  weak, with the range), and what moved net sales against the same weekday last week. A day
+  differs by a third from the week before as a rule, so the headline is the standing.
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  grain: day
+  metrics: [net_sales]
+  window: L56D  # eight weeks, whatever the report's period
+  compare: none
+transforms: [same_weekday]
+visual: { type: banner }
+insights: [verdict]
+insights_from: [net_sales_drivers]

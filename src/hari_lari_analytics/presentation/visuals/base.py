@@ -26,7 +26,16 @@ def change_color(p: Palette, value: float, up_is_good: bool = True) -> str:
 
 
 def card(
-    fig: Figure, p: Palette, x, y, w, h, title: str = "", hint: str = "", hint_step: float = 1.2
+    fig: Figure,
+    p: Palette,
+    x,
+    y,
+    w,
+    h,
+    title: str = "",
+    hint: str = "",
+    hint_step: float = 1.2,
+    fill: str | None = None,  # a card in a colour (the verdict); default: the card colour
 ) -> None:
     fw, fh = fig.get_size_inches()
     fig.patches.append(
@@ -37,8 +46,8 @@ def card(
             boxstyle=f"round,pad=0,rounding_size={0.008 * W / fw}",
             mutation_aspect=fw / fh,
             transform=fig.transFigure,
-            facecolor=p.card,
-            edgecolor=p.edge,
+            facecolor=fill or p.card,
+            edgecolor=fill or p.edge,
             linewidth=0.8,
             zorder=-10,
         )

@@ -586,6 +586,21 @@ def test_delivery_conditions_name_one_thing_that_exists():
     report(deliver={"when": [{"checks": "warn"}, {"rows": "category_contributive_aov"}]})
 
 
+def test_when_empty_names_a_window_and_only_known_names():
+    blocks = {"text_blocks": {"s": [{"text": "x"}]}, "outputs": {"text": ["s"]}}
+    to = [{"audience": "owners", "text": "s"}]
+
+    def when_empty(**spec):
+        return {"to": to, "when_empty": {"text": "Closed", **spec}}
+
+    refuse("no parameter nope", **blocks, deliver=when_empty(window="$nope"))
+    refuse("deliver.when_empty.window", **blocks, deliver=when_empty(window="L2Q"))
+    refuse("files_url is not available", **blocks, deliver=when_empty(text="{{ files_url }}"))
+    refuse("no deliver.to", deliver={"when_empty": {"text": "Closed"}})
+    report(**blocks, deliver=when_empty(text="Closed on {{ anchor }}"))
+    report(**blocks, deliver=when_empty(window="L1D"))
+
+
 def test_the_limit_is_a_caption_with_an_image_or_a_document():
     caption = reports.DeliverEntry(audience="owners", image="overview")
     message = reports.DeliverEntry(audience="owners", text="s")

@@ -67,8 +67,8 @@ run by hand; the image also answers the old arguments (`run --report weekly ...`
 and 06:00 WITA (`tick.times` in `project.yml`). It extracts Moka unless it already landed today,
 builds the warehouse unless today's is up to date (built by this image, from the newest landing
 and the current config files, so an upload to `config/` or a new release means a rebuild), and
-runs every report whose cron day fields match today (weekly: Mondays; daily: every day), on
-the first tick at or after the time of its cron (weekly 04:00, daily 05:00) and again on the
+runs every report whose cron day fields match today (weekly: Mondays; monthly: the 1st; daily:
+every day), on the first tick at or after the time of its cron (weekly and monthly 04:00, daily 05:00) and again on the
 later ticks if it did not go out. On a day with nothing due yet, such as a Saturday at 04:00,
 it only lands the data and builds the warehouse. A later tick does only what the earlier ones
 left undone. A failing source or warehouse skips the reports that need it (alert: "the 05:00
@@ -234,7 +234,7 @@ uv run --extra gcp hari-lari-runs list --data-root gs://hari-lari-data --since 2
 A healthy day leaves two ledger records from the 04:00 tick (`extract-moka`, `warehouse`), one
 `report-daily` from the 05:00 tick and none from the 06:00 one, which finds the day's landing,
 an up-to-date warehouse and both reports sent, and does nothing. On Monday the weekly report
-adds `report-weekly` at 04:00. (Read from
+adds `report-weekly` at 04:00, on the 1st the monthly one `report-monthly`. (Read from
 `tick.py`; the ledger of Saturday 28 Nov is the first live check of it.)
 
 **Rolling back across it.** `deploy/release.sh rollback` promotes `bd35ece9d9f7`, the last image
@@ -278,10 +278,10 @@ moka-oauth-token` shows more than one version.
 ### The business config (`CONFIG_DIR`)
 
 The CSV files the models read (`item_aliases.csv`, `category_group.csv`,
-`calendar_events.csv`) are private: they are neither in git nor in the image. The jobs read them
+`calendar_events.csv`, and the optional `google_rating.csv`) are private: they are neither in git nor in the image. The jobs read them
 from `gs://hari-lari-data/config/` (their variable `CONFIG_DIR`, set by `deploy/setup.sh` and on
-every release); locally the default is `config/`, which git ignores. Each file is required: a
-missing one fails the run at step `warehouse` with the admin alert. `config/examples/` in git has the
+every release); locally the default is `config/`, which git ignores. Each of the first three is
+required: a missing one fails the run at step `warehouse` with the admin alert. `config/examples/` in git has the
 same columns with demo values.
 
 To change one, edit it in `config/`, build the report locally on it, then upload it; the next

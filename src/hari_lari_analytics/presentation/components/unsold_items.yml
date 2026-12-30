@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: unsold_items
+title: On the menu, not sold
+description: >-
+  The items of today's menu without a single sale in the period, by category, most first: what
+  to promote or take off. The menu is that of the extraction.
+hint: Items of today's menu without a sale in the period, by category
+params: { period: L1M }
+query: { source: unsold_items, options: { window: $period } }
+visual: { type: notes_card, column: note, max_items: 7, empty: Every item sold at least once }

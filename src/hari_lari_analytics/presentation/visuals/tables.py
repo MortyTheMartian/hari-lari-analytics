@@ -6,6 +6,7 @@ It draws with plottable through the building blocks of today's report. Every str
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 import pandas as pd
@@ -41,6 +42,8 @@ class TableOptions(Options):
     bold: list[str] = []
     rank: bool = False  # number the rows
     total: bool = True  # show the total row, when the query has one
+    # compact: amounts as 1.23M and 85k, in narrower columns, for a table on a phone page
+    style: Literal["full", "compact"] = "full"
     fill: bool = False  # spread the rows over the whole area instead of stacking them at the top
     # groups: a row per group; metrics: a row per metric (current, prior, change), the
     # default for a result without dimensions
@@ -204,7 +207,8 @@ def table(area: Area, result: Result, options: TableOptions, ctx: DrawContext) -
 
 def _by_group(area: Area, result: Result, options: TableOptions) -> None:
     theme = area.theme
-    pres = present(result)
+    pres = present(result, options.style)
+    number_w, delta_w = (0.62, 0.74) if options.style == "compact" else (0.85, 0.75)
     metrics = options.columns or pres.metrics
     dims = [c for c, col in pres.columns.items() if col.kind == "dimension"]
     grouped = any(
@@ -225,12 +229,13 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
         )
     ]
     for dim in dims[1:]:
+        dates = all(isinstance(r[dim].value, date) for r in rows if r.kind == "row")
         data[f"dim:{dim}"] = []
         defs.append(
             ColumnDefinition(
                 f"dim:{dim}",
                 title=pres.columns[dim].label.upper(),
-                width=1.2,
+                width=0.85 if dates else 1.2,  # a date is short: 23 Dec
                 textprops={"ha": "left", "color": theme.color("muted")},
             )
         )
@@ -251,7 +256,7 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
             fmt = col.format
 
             def formatter(v, fmt=fmt):
-                return formats.value_text(v, fmt)
+                return formats.value_text(v, fmt, options.style)
 
             title = (col.unit or "NOW") if group else label
             defs.append(base.bar_column(theme.palette, f"bar:{m}", title, vmax, 1.15, formatter))
@@ -263,7 +268,7 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                     m,
                     title=(col.unit or "NOW") if group else label,
                     group=group,
-                    width=0.85,
+                    width=number_w if group else max(number_w, 0.76),  # room for its title
                     textprops={"ha": "right", "weight": weight},
                 )
             )
@@ -285,7 +290,7 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                     f"delta:{m}",
                     title="Δ",
                     group=group,
-                    width=0.75,
+                    width=delta_w,
                     textprops={"ha": "right", "weight": "semibold"},
                 )
             )
@@ -298,12 +303,16 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                 base.change_bar_column(theme.palette, f"dbar:{m}", vmax, 1.3, up_is_good, group)
             )
 
+    # the names get their column's part of the width, less the rank and the sample size
+    label_part = defs[0].width / sum(d.width for d in defs) * 0.9
+
     def first_label(row: Row, i: int) -> str:
         if row.kind == "total":
             return "Total"
-        text = fits(row[dims[0]].text if dims else row.label, area, "body", 0.16)
-        if row.small:
-            text = f"{text} · {n_label(row.n)}"
+        size = f" · {n_label(row.n)}" if row.small else ""
+        taken = len(size) + (4 if options.rank else 0)
+        part = label_part - taken * area.points_x(theme.size("body") * 0.52)
+        text = fits(row[dims[0]].text if dims else row.label, area, "body", max(part, 0.05)) + size
         return f"{i + 1:>2}  {text}" if options.rank and row.kind == "row" else text
 
     for i, row in enumerate(rows):

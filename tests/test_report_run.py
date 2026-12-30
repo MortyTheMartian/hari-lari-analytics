@@ -331,6 +331,28 @@ def test_any_one_condition_that_holds_sends(env):
     assert any("rows category_contributive_aov: yes" in e["message"] for e in env.log())
 
 
+# --- deliver.when_empty ---------------------------------------------------------------------------
+
+
+def _with_when_empty(window="$period"):
+    text = "Closed on {{ anchor.strftime('%A %d %b') }}: no sales."
+    return report(deliver={**TRACER["deliver"], "when_empty": {"window": window, "text": text}})
+
+
+def test_a_window_without_sales_sends_only_the_when_empty_text(tmp_path):
+    env = Env(tmp_path, anchor=date(2026, 10, 11))  # a Sunday without sales in the fixture
+    assert env.run(_with_when_empty("L1D")) == 0
+    assert env.telegram.sent(GROUP) == ["sendMessage"]
+    assert "Closed on Sunday 11 Oct: no sales." in env.telegram.text(GROUP, "sendMessage")
+    assert (env.root / "sent" / "tracer" / "2026-10-11.json").exists()
+    assert any("deliver.when_empty" in e["message"] for e in env.log())
+
+
+def test_a_window_with_sales_sends_the_report_as_usual(env):
+    assert env.run(_with_when_empty()) == 0
+    assert env.telegram.sent(GROUP) == ["sendPhoto", "sendDocument"]
+
+
 # --- every scheduled report -----------------------------------------------------------------------
 
 
@@ -366,9 +388,9 @@ def test_scheduled_fails_when_one_report_fails(env, monkeypatch):
 # --- the command ----------------------------------------------------------------------------------
 
 
-def test_the_packaged_reports_are_scheduled_the_daily_at_five_and_the_weekly_on_monday_at_four():
+def test_the_schedules_of_the_packaged_reports():
     reports = load_reports(COMPONENTS)
-    daily, weekly = report_cli.schedules(reports)
+    daily, monthly, weekly = report_cli.schedules(reports)
     assert daily == {
         "report": "daily",
         "cron": "0 5 * * *",
@@ -376,6 +398,7 @@ def test_the_packaged_reports_are_scheduled_the_daily_at_five_and_the_weekly_on_
         "enabled": True,
         "args": ["run", "--report", "daily"],
     }
+    assert (monthly["report"], monthly["cron"]) == ("monthly", "0 4 1 * *")
     assert weekly == {
         "report": "weekly",
         "cron": "0 4 * * 1",
@@ -386,6 +409,8 @@ def test_the_packaged_reports_are_scheduled_the_daily_at_five_and_the_weekly_on_
     (entry,) = reports["weekly"].spec.deliver.to
     assert entry.audience == "owners"
     assert entry.publish.name == "{{ anchor }} (week {{ anchor_week }})"  # the existing folders
+    (entry,) = reports["monthly"].spec.deliver.to
+    assert entry.audience == "owners"
 
 
 def test_the_run_command_dry_runs_a_report_on_an_existing_warehouse(warehouse, tmp_path, capsys):

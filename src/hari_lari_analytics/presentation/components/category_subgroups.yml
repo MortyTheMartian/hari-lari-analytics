@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_subgroups
+title: Subgroups
+description: >-
+  Net sales by category subgroup (config/category_group.csv, level 2): meals, coffee and
+  matcha, fresh juices, snacks, ... with the change against the comparison and the share of net
+  sales.
+hint: >-
+  Level 2 of the category groups{% if meta.compare_ok %} · Δ vs {{ meta.window.compare_label }}{% endif %}
+params: { period: L1M }
+query:
+  model: fct_sales_lines
+  dimensions: [category_group_level_2]
+  metrics: [net_sales, share]
+  window: $period
+  compare: prior
+  keep_prior_only: true
+visual:
+  type: table
+  bars: [share]
+  deltas: { net_sales: delta }
+  bold: [net_sales]
+insights: [group_share]

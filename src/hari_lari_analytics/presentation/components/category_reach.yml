@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_reach
+title: Which categories reach more orders
+description: >-
+  Insight-only (rules, no visual): the categories in clearly more or fewer of the orders than
+  in the period before, and those whose slice of the average order moved and why.
+params: { period: L1M }
+query:
+  model: fct_sales_lines
+  dimensions: [adjusted_category]
+  metrics: [net_sales, penetration, category_aov, contributive_aov]
+  window: $period
+  compare: prior
+  totals: true
+insights: [category_reach, category_slices]

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_group_trend
+title: "Net sales by {{ meta.grain }} and category group"
+description: >-
+  Net sales per bucket split into food, drinks, consignment and open-price entries, with the
+  total and its change against the bucket before: whether the cafe grows, and through what. The
+  open-price entries have a colour of their own, since one large one can make a week.
+hint: "IDR · ▲▼ against the {{ meta.grain }} before"
+params: { period: L8W }
+query:
+  model: fct_sales_lines
+  dimensions: [bucket, category_group_level_1]
+  metrics: [net_sales]
+  window: $period
+  compare: none
+  totals: true
+transforms: [growth_vs_previous]
+visual: { type: stacked_trend }

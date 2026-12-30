@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: basket_sizes
+title: How many items does an order hold?
+description: >-
+  The share of the orders with one, two, three, four and five or more items, with the period
+  before as ticks.
+hint: Share of orders by number of items{% if meta.compare_ok %} · line = {{ meta.window.compare_label }}{% endif %}
+params: { period: L1M }
+query:
+  model: fct_orders
+  dimensions: [basket_size]
+  metrics: [penetration]
+  where: { counts_as_order: true }  # a fully refunded receipt holds no item
+  window: $period
+  compare: prior
+visual: { type: bar_trend, growth: false }

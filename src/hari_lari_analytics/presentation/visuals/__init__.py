@@ -177,6 +177,9 @@ class Visual:
     labels_facets: bool
     description: str
     height: HeightFn | None = None
+    # it draws the sentences of its own component (a verdict), so they are neither repeated under
+    # it nor in the page's list of findings
+    speaks: bool = False
 
 
 VISUALS: dict[str, Visual] = {}
@@ -191,10 +194,12 @@ def visual(
     text: TextFn | None = None,
     labels_facets: bool = False,
     height: HeightFn | None = None,
+    speaks: bool = False,
 ) -> Callable[[Fn], Fn]:
     """Register a visual under `name`; its docstring is its description. `height`: the inches
     its content needs in an area of that width, for a page that fits its content (a list of
-    notes); a visual without it fills its area."""
+    notes); a visual without it fills its area. `speaks`: the sentences it gets are those of
+    its own component, not the page's."""
 
     def register(fn: Fn) -> Fn:
         if name in VISUALS:
@@ -211,6 +216,7 @@ def visual(
             labels_facets,
             doc[0] if doc else "",
             height,
+            speaks,
         )
         return fn
 

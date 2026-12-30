@@ -1,0 +1,14 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: category_groups
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: rows
+  csv: |
+    category_group_level_1,is_total,net_sales,share,orders,prior_net_sales,net_sales_change,net_sales_delta,prior_share,share_change,share_delta,prior_orders,orders_change,orders_delta,n_orders,prior_n_orders,trading_days,prior_trading_days
+    drink,False,70000,0.7142857143,2,,,,,,,,,,2,,1,
+    unmapped,False,28000,0.2857142857,1,,,,,,,,,,1,,1,
+    ,True,98000,1,2,,,,,,,,,,2,,1,

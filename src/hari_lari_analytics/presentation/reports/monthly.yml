@@ -1,0 +1,101 @@
+# yaml-language-server: $schema=../schema/report.schema.json
+id: monthly
+title: Monthly report
+description: >-
+  The monthly report, five to fifteen minutes, as an A4 PDF of five pages, one question each:
+  where are we heading, what do the categories say, how do guests buy, what does the menu do and
+  when are we busy. The last complete month against the month before, with a list of findings on
+  the pages about the categories, the baskets and the menu. Sent to the owners on the first day of the month at 04:00.
+kicker: Hari Lari Cafe · Monthly
+footer: Hari Lari Cafe · Moka POS sales
+params: { period: L1M }
+min_n: 10  # an item of the middle of the menu has 10 to 40 orders a month
+schedule: { cron: "0 4 1 * *" }
+outputs:
+  pdf: true
+  png: [heading]
+  text: [monthly_caption]
+  xlsx: [lines_export]
+text_blocks:
+  monthly_caption:
+    - text: "Hari Lari monthly · {{ anchor.strftime('%B %Y') }}"
+    - component: month_verdict
+    - component: period_kpis
+    - text: "PDF and Excel lines: {{ files_url }}"
+insights: none  # the sentences are in the findings of each page, not under every chart
+deliver:
+  to:
+    - audience: owners
+      image: heading
+      documents: [pdf]
+      text: monthly_caption
+      publish: { name: "{{ anchor.strftime('%Y-%m') }} (month)", files: [pdf, xlsx] }
+pages:
+  - id: heading
+    title: Where are we heading?
+    grid: { columns: 12, rows: [0.6, 1.35, 4] }
+    slots:
+      - { component: month_verdict, row: 1, col: 1 }
+      - { component: period_kpis, row: 2, col: 1 }
+      - { component: sales_per_open_day, row: 3, col: 1, span: 5 }
+      - { component: category_group_trend, row: 3, col: 6, span: 7, params: { period: L13W } }
+  - id: categories
+    title: What do the categories say?
+    # from few groups to many: months by group, the subgroups, every category, their reach
+    grid: { columns: 12, rows: [3, 3] }
+    slots:
+      # no event marks: nearly every month has a holiday, and their legend does not fit this width
+      - { component: category_group_trend, row: 1, col: 1, span: 4, params: { period: L4M }, with: { visual: { events: false } } }
+      - { component: category_subgroups, row: 1, col: 5, span: 4, with: { visual: { style: compact } } }
+      - component: category_changes
+        row: 1
+        col: 9
+        span: 4
+        height: 2
+        with: { visual: { columns: [net_sales], style: compact }, insights: [group_sales] }
+      - { component: category_penetration, row: 2, col: 1, span: 4 }
+      - component: page_findings
+        row: 2
+        col: 5
+        span: 4
+        with: { insights_from: [category_group_moves, category_reach], visual: { max_items: 8 } }
+  - id: baskets
+    title: How do guests buy?
+    grid: { columns: 12, rows: [1.35, 3.2, 2.2] }
+    slots:
+      - { component: basket_kpis, row: 1, col: 1 }
+      - { component: basket_sizes, row: 2, col: 1, span: 6 }
+      - { component: aov_basket_bridge, row: 2, col: 7, span: 6 }
+      - { component: discount_codes, row: 3, col: 1, span: 7 }
+      - { component: page_findings, row: 3, col: 8, span: 5 }
+  - id: menu
+    title: What does the menu do?
+    grid: { columns: 12, rows: [2.1, 2.1, 2.1] }
+    slots:
+      - component: top_items
+        row: 1
+        col: 1
+        span: 7
+        height: 2
+        with:
+          query: { dimensions: [adjusted_item, adjusted_category] }
+          visual: { deltas: { items_sold: delta } }
+      - component: new_items
+        row: 1
+        col: 8
+        span: 5
+        with:
+          hint: "Added = put on the menu · Δ items vs the month before"
+          transforms: [first_sold, { sort_limit: { by: net_sales, n: 6 } }]
+          visual: { style: compact }
+      - { component: losing_ground, row: 2, col: 8, span: 5, with: { visual: { style: compact } } }
+      - { component: unsold_items, row: 3, col: 1, span: 7 }
+      - { component: page_findings, row: 3, col: 8, span: 5 }
+  - id: hours
+    title: When are we busy?
+    grid: { columns: 12, rows: [3, 3] }
+    slots:
+      - { component: orders_by_weekday_hour, row: 1, col: 1 }
+      - { component: weekday_sales, row: 2, col: 1, span: 5 }
+      - { component: google_rating, row: 2, col: 6, span: 3, card: true, with: { facet: { layout: column } } }
+      - { component: data_notes, row: 2, col: 9, span: 4 }

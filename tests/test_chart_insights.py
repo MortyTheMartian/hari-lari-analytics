@@ -376,14 +376,13 @@ def test_check_size_keeps_nothing_for_a_chart_without_rules():
     assert reserved == pytest.approx(visuals.foot_points(2) * visuals.POINT / 8.27)
 
 
-def test_the_weekly_overview_keeps_room_for_the_key_figures_sentences():
+def test_the_monthly_report_lists_its_findings_instead():
     from hari_lari_analytics.presentation.reports import load_reports
 
-    weekly = load_reports(COMPONENTS)["weekly"]
-    overview = next(p for p in weekly.spec.plain_pages() if p.id == "overview")
-    assert overview.grid.rows == [1.35, 4]
-    details = next(p for p in weekly.spec.plain_pages() if p.id == "details")
-    assert details.grid.rows[0] < 7  # row 2 keeps the room for two lines under its tables
+    monthly = load_reports(COMPONENTS)["monthly"]
+    assert monthly.spec.insights == "none"
+    pages = {p.id: [s.component for s in p.slots] for p in monthly.spec.plain_pages()}
+    assert all("page_findings" in pages[p] for p in ("categories", "baskets", "menu"))
 
 
 # --- the bundle ------------------------------------------------------------------------------

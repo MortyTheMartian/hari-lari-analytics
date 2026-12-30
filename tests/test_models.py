@@ -191,6 +191,34 @@ def test_items_and_categories_dimensions():
     assert categories["Cakes"] == ("unmapped", False)
 
 
+def test_the_day_an_item_was_added_to_the_menu():
+    tables = api_tables()
+    items = tables["items"]
+    # Latte was deleted and created again; Matcha is on the menu and never sold
+    again = items[items["id"] == 1].assign(id=7, created_at=pd.Timestamp("2026-08-15 09:00"),
+                                           is_deleted=True)  # fmt: skip
+    unsold = items[items["id"] == 1].assign(id=8, name="Matcha")
+    tables["items"] = pd.concat([items, again, unsold], ignore_index=True)
+    con = connect(tables, SEEDS)
+    added = dict(_query(con, "select adjusted_item, added_date from dim_items"))
+    assert added["Latte"] == date(2026, 8, 15)  # the oldest record of the name
+    assert added["Cappucino"] == date(2026, 10, 1)
+    assert added["Focaccia Tomato"] == date(2026, 10, 5)  # sold before its record: the first sale
+    assert added["Mystery Cake"] == date(2026, 10, 12)  # not in the catalog: the first sale
+    assert added["Matcha"] == date(2026, 9, 1)
+    lines = _query(con, "select distinct item_added_date from fct_sales_lines where item = 'Latte'")
+    assert lines == [(date(2026, 8, 15),)]
+
+
+def test_a_run_without_created_at_uses_the_first_sale():
+    tables = api_tables()
+    tables["items"] = tables["items"].drop(columns="created_at")
+    con = connect(tables, SEEDS)
+    assert _query(con, "select count(*) from dim_items where added_date <> first_sale_date") == [
+        (0,)
+    ]
+
+
 def test_item_resolution_flags_unmatched_items():
     con = connect(api_tables(), SEEDS)
     rows = _query(
@@ -419,7 +447,7 @@ def test_the_real_models_depend_on_what_they_read_not_on_their_comments():
     references = model_references(models)
     assert references["fct_orders"] == {"dim_calendar", "int_order_attributes"}
     assert references["fct_sales_lines"] == {
-        "dim_calendar", "int_order_attributes", "int_sales_lines",
+        "dim_calendar", "dim_items", "int_order_attributes", "int_sales_lines",
     }  # fmt: skip
     assert references["stg_transactions"] == {"raw_transactions"}
     order = build_order(models)  # also proves that no model reads a higher layer

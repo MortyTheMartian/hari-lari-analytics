@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: basket_moves
+title: What moved in the basket
+description: >-
+  Insight-only (rules, no visual): the food attach rate and the items per order moved against
+  the period before. A card names it with `insights_from`.
+params: { period: L1M }
+query:
+  model: fct_orders
+  metrics: [items_per_order, food_attach_rate]
+  window: $period
+  compare: prior
+insights: [food_attach_moved, basket_moved]

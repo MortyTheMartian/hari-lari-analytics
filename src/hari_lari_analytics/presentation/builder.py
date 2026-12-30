@@ -39,6 +39,7 @@ from hari_lari_analytics.presentation.layouts import Overflow
 from hari_lari_analytics.presentation.reports import (
     FILES_URL,
     LINK_LENGTH,
+    MESSAGE_LIMIT,
     AppliedFilter,
     BoundRef,
     BoundSlot,
@@ -54,6 +55,7 @@ from hari_lari_analytics.presentation.reports import (
     expand,
     render,
     top_model,
+    when_empty_window,
 )
 from hari_lari_analytics.presentation.visuals import DrawContext
 from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME, Theme
@@ -158,6 +160,7 @@ class ReportRun:
     texts: dict[str, str]  # the text blocks, with the sink's link still a placeholder
     sheets: list[SheetRun]
     ctx: QueryContext = field(repr=False, compare=False)
+    empty_text: str | None = None  # `deliver.when_empty`'s text, when its window has no sales
 
     @property
     def footer(self) -> str:
@@ -311,11 +314,22 @@ def run_page(page: ReportPage, ctx: QueryContext, insights: str = "none") -> Pag
 # --- the text blocks ------------------------------------------------------------------------------
 
 
-def _component_lines(ref: BoundRef, facets: Sequence[Facet], theme: Theme) -> list[str]:
+def _own_sentences(ref: BoundRef, pages: Sequence[PageRun]) -> Sequence[Insight]:
+    """The sentences a verdict in a text block says: those of its slot on a page of the report,
+    so the message and the image say the same."""
+    if not visuals.get(ref.bound.spec.visual.type).speaks:
+        return ()
+    slots = [s for p in pages for s in p.slots if s.slot.bound.id == ref.bound.id]
+    return slots[0].insights if slots else ()
+
+
+def _component_lines(
+    ref: BoundRef, facets: Sequence[Facet], theme: Theme, said: Sequence[Insight] = ()
+) -> list[str]:
     visual = ref.bound.spec.visual
     lines: list[str] = []
     for facet in facets:
-        ctx = DrawContext(theme, facet.metric, facet.label)
+        ctx = DrawContext(theme, facet.metric, facet.label, said)
         lines += visuals.plain_text(visual.type, visual.options, facet.result, ctx)
     return lines or [visuals.EMPTY_TEXT]
 
@@ -371,7 +385,9 @@ def render_text_blocks(
                     parts.append("\n".join(f"• {s.text}" for s in sentences))
             else:
                 ref, facets = refs[(block, i)]
-                parts.append("\n".join(_component_lines(ref, facets, theme)))
+                parts.append(
+                    "\n".join(_component_lines(ref, facets, theme, _own_sentences(ref, pages)))
+                )
         text = "\n\n".join(p for p in parts if p)
         check_length(report, block, text)
         texts[block] = text
@@ -408,8 +424,29 @@ def run_report(
             text_refs[(block, int(index))] = (ref, facets)
     texts = render_text_blocks(report, anchor, pages, text_refs, theme)
     return ReportRun(
-        report, anchor, generated or project().now().replace(tzinfo=None), pages, texts, sheets, ctx
+        report,
+        anchor,
+        generated or project().now().replace(tzinfo=None),
+        pages,
+        texts,
+        sheets,
+        ctx,
+        empty_text(report, anchor, DataResolver(ctx)),
     )
+
+
+def empty_text(report: Report, anchor: date, resolver: DataResolver) -> str | None:
+    """The text of `deliver.when_empty` when its window has no sales, else None."""
+    empty = report.spec.deliver.when_empty
+    if empty is None or not resolver.is_empty(when_empty_window(report, empty), report.params):
+        return None
+    text = render(empty.text, context(report, anchor, report.params), "deliver.when_empty.text")
+    if len(text) > MESSAGE_LIMIT:
+        raise BuildError(
+            f"{report.source}: deliver.when_empty.text has {len(text)} characters; a message "
+            f"takes at most {MESSAGE_LIMIT}"
+        )
+    return text
 
 
 @dataclass(frozen=True)

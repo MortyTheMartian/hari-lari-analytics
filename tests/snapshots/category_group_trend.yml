@@ -1,0 +1,36 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: category_group_trend
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: series
+  csv: |
+    bucket,category_group_level_1,is_total,net_sales,n_orders,trading_days,net_sales_growth
+    2026-08-17,drink,False,0,0,0,
+    2026-08-17,unmapped,False,0,0,0,
+    2026-08-17,,True,0,0,0,
+    2026-08-24,drink,False,0,0,0,
+    2026-08-24,unmapped,False,0,0,0,
+    2026-08-24,,True,0,0,0,
+    2026-08-31,drink,False,0,0,0,
+    2026-08-31,unmapped,False,0,0,0,
+    2026-08-31,,True,0,0,0,
+    2026-09-07,drink,False,0,0,0,
+    2026-09-07,unmapped,False,0,0,0,
+    2026-09-07,,True,0,0,0,
+    2026-09-14,drink,False,0,0,0,
+    2026-09-14,unmapped,False,0,0,0,
+    2026-09-14,,True,0,0,0,
+    2026-09-21,drink,False,0,0,0,
+    2026-09-21,unmapped,False,0,0,0,
+    2026-09-21,,True,0,0,0,
+    2026-09-28,drink,False,0,0,0,
+    2026-09-28,unmapped,False,0,0,0,
+    2026-09-28,,True,0,0,0,
+    2026-10-05,drink,False,70000,2,1,
+    2026-10-05,unmapped,False,28000,1,1,
+    2026-10-05,,True,98000,2,1,
+    ,,True,98000,2,1,

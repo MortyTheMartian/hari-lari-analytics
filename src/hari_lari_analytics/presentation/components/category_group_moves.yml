@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_group_moves
+title: What moved between the category groups
+description: >-
+  Insight-only (rules, no visual): the category groups (food, drinks, consignment) whose part
+  of net sales or whose net sales moved against the period before.
+params: { period: L1M }
+query:
+  model: fct_sales_lines
+  dimensions: [category_group_level_1]
+  metrics: [net_sales, share]
+  window: $period
+  compare: prior
+  totals: true
+insights: [group_share, group_sales]

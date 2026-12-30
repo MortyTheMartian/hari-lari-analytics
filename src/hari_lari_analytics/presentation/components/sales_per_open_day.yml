@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: sales_per_open_day
+title: Are we growing?
+description: >-
+  Net sales per trading day of each month with the change against the month before, and the
+  orders as a line below: comparable months, whatever their length.
+hint: Net sales per open day, IDR, orders below · ▲▼ against the {{ meta.grain }} before
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  metrics: [net_sales_per_trading_day, orders]
+  window: L4M  # July 2026, the opening, had three days; make it L6M in February 2027
+  compare: none
+transforms: [growth_vs_previous]
+visual: { type: bar_trend, metric: net_sales_per_trading_day, line: orders }

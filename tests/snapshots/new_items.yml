@@ -1,0 +1,14 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: new_items
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: rows
+  csv: |
+    adjusted_item,item_added_date,item_first_sale_date,is_total,items_sold,net_sales,prior_items_sold,items_sold_change,items_sold_delta,prior_net_sales,net_sales_change,net_sales_delta,n_orders,prior_n_orders,trading_days,prior_trading_days
+    Latte,2026-09-01,2026-10-05,False,2,70000,,,,,,,2,,1,
+    Focaccia Tomato,2026-10-05,2026-10-05,False,1,28000,,,,,,,1,,1,
+    Cappucino,2026-10-01,2026-10-06,False,0,0,,,,,,,0,,1,

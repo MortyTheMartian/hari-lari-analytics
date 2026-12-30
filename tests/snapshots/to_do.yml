@@ -1,0 +1,14 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: to_do
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: rows
+  csv: |
+    kind,note
+    cash,Cash to match in the till: 0 IDR in 0 orders
+    order,"Reorder: Latte-Hot (0), Latte-Cold (3)"
+    recount,"Recount: 1 item below zero in Moka, such as Focaccia Tomato (-7)"

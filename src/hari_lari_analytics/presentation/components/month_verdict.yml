@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: month_verdict
+title: The verdict
+description: >-
+  Where the last complete month stands among the months since opening (at most twelve), by net
+  sales per trading day so that a short month or a closure does not decide it, and what moved
+  net sales against the month before.
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  metrics: [net_sales_per_trading_day]
+  window: L12M
+  compare: none
+visual: { type: banner }
+insights: [{ verdict: { min_buckets: 3 } }]
+insights_from: [net_sales_drivers]

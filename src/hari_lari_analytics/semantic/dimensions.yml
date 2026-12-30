@@ -187,13 +187,18 @@ category_group_level_1:
   grain: item
   models: [fct_sales_lines, fct_stock]
   sort: { by: net_sales, desc: true }
+  # the order of the labels is also the order of the colours in a stacked chart
+  labels: { food: Food, drink: Drinks, consignment: Consignment, unmapped: Open price & other }
 
 category_group_level_2:
   label: Category subgroup
+  description: >-
+    Meal, Snack, Add-on, Specialty (coffee and matcha), Fresh, Tea, ... inside a category group
+    (config/category_group.csv); empty for open-price entries
   grain: item
   models: [fct_sales_lines]
   sort: { by: net_sales, desc: true }
-  null_label: No subgroup
+  null_label: Open price & other
 
 adjusted_item:
   label: Item
@@ -201,6 +206,22 @@ adjusted_item:
   grain: item
   models: [fct_sales_lines, fct_stock]
   sort: { by: net_sales, desc: true }
+
+item_added_date:
+  label: Added
+  description: >-
+    The day the adjusted item was added to the menu: put in Moka (its oldest catalog record, also after a rename or
+    when it was created again), or its first sale if that is earlier. Read it next to
+    `item_first_sale_date`: a first sale long after it is an old item that sold at last, not a
+    new one
+  grain: item
+  models: [fct_sales_lines]
+
+item_first_sale_date:
+  label: First sold
+  description: The first day the adjusted item was sold, for the new items (`new_items`)
+  grain: item
+  models: [fct_sales_lines]
 
 adjusted_item_variant:
   label: Item-variant

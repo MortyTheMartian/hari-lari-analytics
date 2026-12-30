@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: weekday_sales
+title: Which weekdays carry the month?
+description: >-
+  Net sales per trading day on each weekday, with the period before as ticks.
+hint: Average net sales per open day, IDR{% if meta.compare_ok %} · line = {{ meta.window.compare_label }}{% endif %}
+params: { period: L1M }
+query:
+  model: fct_orders
+  dimensions: [weekday]
+  metrics: [net_sales]
+  window: $period
+  compare: prior
+transforms: [per_trading_day]
+visual: { type: bar_trend, growth: false }

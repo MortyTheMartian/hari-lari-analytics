@@ -120,3 +120,46 @@ payment_share:  # a payment type's share of net sales moved
   top: 1
   min_abs_delta: { pct: 0.05 }
   text: "{{ row.member }} {{ row.value }} of net sales, {{ row.delta }}"
+
+# --- the verdicts and the findings of the daily, weekly and monthly reports ------------------------
+
+verdict:  # the headline of a report: where the period stands among those before it
+  type: standing
+  weight: 2  # always the first sentence of its card
+  text: >-
+    {{ word }} {{ noun }}: {{ value }} {{ metric.label | lower }}, {{ position }} {{ since }}
+    (before: {{ low }} to {{ high }})
+
+group_share:  # a category group's or subgroup's part of net sales moved
+  type: movers
+  metrics: [share]
+  top: 2
+  min_abs_delta: { pct: 0.02 }
+  text: "{{ row.member }} now {{ row.value }} of net sales, {{ row.delta }}"
+
+group_sales:  # the groups that made the change
+  type: movers
+  metrics: [net_sales]
+  top: 2
+  style: compact
+  min_abs_delta: { idr: 250000 }
+  text: "{{ row.member }}: net sales {{ row.delta }} to {{ row.value }}"
+
+food_attach_moved:  # more or fewer orders with a drink also have food
+  type: total_change
+  metric: food_attach_rate
+  min_abs_delta: 0.03
+  text: "{{ value }} of the orders with a drink also have food, {{ delta }}"
+
+category_reach:  # more or fewer orders contain the category
+  type: movers
+  metrics: [penetration]
+  top: 2
+  min_abs_delta: { pct: 0.03 }
+  text: "{{ row.member }} in {{ row.value }} of the orders, {{ row.delta }}"
+
+basket_moved:
+  type: total_change
+  metric: items_per_order
+  min_abs_delta: 0.05
+  text: "{{ value }} items per order, {{ delta }}"

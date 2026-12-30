@@ -223,6 +223,7 @@ config/                           # private, not in git: $CONFIG_DIR, a folder o
   item_aliases.csv
   category_group.csv
   calendar_events.csv             # new in plan 7.4
+  google_rating.csv               # optional: date, rating, reviews
   examples/                       # in git: the same columns with demo values
   # later: targets.csv, item_margins.csv, modifier_costs.csv, note_addons.csv,
   #        payment_fees.csv, expense_group.csv
@@ -309,7 +310,9 @@ the first day of the week of `project.yml`.
   `fct_sales_lines`, as in today's report. Both refunds up to 22 Nov 2026 were on the day of the
   sale. On lines, the order attributes are named `order_items` and `order_lines`.
 - **`dim_items`**: today's catalog plus the deleted items that still appear in sales, with
-  `first_sale_date`, `last_sale_date` and `is_live`.
+  `added_date`, `first_sale_date`, `last_sale_date` and `is_live`. `added_date` is the day the
+  item was put in Moka (`created_at` of its oldest catalog record, deleted and aliased records
+  included), or the first sale if that is earlier; on the lines it is `item_added_date`.
 - **`dim_categories`**: the categories with `category_group_level_1` and `_level_2`. The groups
   are joined by adjusted category name, not by `category_id`, because Moka reuses ids with a new
   meaning: `7436715` was "Minuman Kulkas" before it became "Non Coffee" (D10). The `category_id`
@@ -820,9 +823,12 @@ SQL with its parameters for debugging.
 that are not SQL aggregates. Components use one with `query: { source: notes }`, plus `options`
 when the source declares an options model. A source gets a `QueryContext`: the connection, the
 registry, the calendar, and the run (with its manifest) and the data-check report when there is
-one. Two exist: `notes` (where the data comes from, extraction errors and warnings from the run
+one. They are `notes` (where the data comes from, extraction errors and warnings from the run
 manifest, data-check warnings) and `lines_export` (the cleaned lines with the columns of the
-Excel export, never the line note).
+Excel export, never the line note), the lists `to_do` (the cash of the day, what to reorder and to
+recount), `look_ahead` (the calendar events and stock of the next `days`) and `unsold_items` (live
+items without a sale in the `window`), and `google_rating` (the latest rating in the window against
+the one before it).
 
 ## Transforms
 
@@ -849,6 +855,8 @@ input; `ctx` holds the registry and the run's calendar, which is in memory. A tr
 | Transform | What it does |
 | --- | --- |
 | `sort_limit` | sort by a column (`by`, `desc`), keep the first `n` rows; ties keep the query's order, NULL last; `Other (k)` and total rows stay at the end |
+| `usual_level` | on a daily series with days before the window (`buckets_before: 28`): each day against the average of the same weekday in the weeks before it, as its comparison; closed days do not count. The query has `compare: none` |
+| `first_sold` | keep the rows whose `item_first_sale_date` is in the window, or in the last `days` |
 | `rank` | add a rank column (`into`, `method` min, dense or first), over the regular rows, optionally inside each group of `within` columns such as the time bucket |
 | `fill_domain` | add the missing values of a dimension's domain as rows with zeros: the bins, all seven weekdays, the hours between the first and last, or the `values` given. A filled row has zero sums and counts, no value for ratios and no comparison (the query dropped what the comparison window held for it); its trading days come from the rows with the same weekday, else from the calendar |
 | `per_trading_day` | divide the metrics that sum (orders, net sales, ...) by the `trading_days` of each row, which the query counted per bucket, per weekday or for the window, and the prior values by the prior trading days; changes are recomputed; ratios, relative metrics and the sample-size columns stay; a count becomes a decimal; a row without trading days has no value |
@@ -1156,7 +1164,9 @@ autocompletes `visual:` too.
 | `kpi_card` | single, series | one metric: the value, its change and prior; on a series with `totals: true` the window total and a sparkline of the buckets | `metric` (default: the facet's), `prior`, `sparkline`, `style`, `card` |
 | `summary_card` | single, series | a period card: the window, its comparison and two or three metrics with their change, and a sparkline on a series | `metrics`, `sparkline`, `card` |
 | `text_line` | single | one line of values: "Gross 1.2M · Discounts 85k · Refunds 0 IDR" | `metrics`, `labels`, `style` |
-| `table` | rows, single, series | one row per group: dimension columns, metric columns with bars, prior values and deltas, rank, the total row; a result without dimensions as one row per metric (current, prior, change) | `columns`, `bars`, `deltas`, `prior`, `bold`, `rank`, `total`, `orientation`, `fill` (spread the rows over the whole slot, as the key figures) |
+| `table` | rows, single, series | one row per group: dimension columns, metric columns with bars, prior values and deltas, rank, the total row; a result without dimensions as one row per metric (current, prior, change) | `columns`, `bars`, `deltas`, `prior`, `bold`, `rank`, `total`, `orientation`, `fill` (spread the rows over the whole slot, as the key figures), `style` (`compact`: 1.23M and 85k in narrower columns, for a phone page) |
+| `banner` | any | the verdict of a report: its first sentence large, the next one small, on a card in the tone's colour; it is the sentences, so its card draws none below and the page's findings do not repeat it | |
+| `stacked_trend` | series | bars over buckets, stacked by one more dimension, with the total and its growth above; needs `totals: true`. A group keeps its colour (the order of the dimension's labels) whatever its size | `metric`, `growth`, `labels`, `events` |
 | `bar_trend` | series, rows | bars over buckets or an ordered dimension (hours), prior ticks, growth labels, a second metric as a line, highlighted bars, event marks | `metric`, `line`, `prior`, `growth`, `labels`, `highlight`, `events`, `color` |
 | `hbar` | rows | horizontal bars of one metric per group, with value labels and prior ticks | `metric`, `prior`, `highlight`, `labels` |
 | `dot_plot` | rows | one dot per group, the prior as a hollow dot joined by a line, coloured by tone | `metric`, `prior`, `labels` |
@@ -1224,6 +1234,7 @@ On the run of 22 Nov 2026 these say, for example: "Avg Order Value +11.0% vs pri
 | `drivers` | decomposition | the KPI changed (by at least `min_abs_change`, a ratio) and some drivers (level 1) carry at least `min_share_of_change` of it; none when the change is not split. With `every_driver` it names every driver, the largest effect first, and stays silent when one is small or unknown | the KPI's change (a ratio, at most 1) | `top`, `min_share_of_change`, `min_abs_change` (0), `every_driver` (false), `style` |
 | `movers` | rows | a group's delta is at least `min_abs_delta` for the metric's format; the members in `skip` (default `Custom Amount`, `Other`) are never named | a pp move as a fraction (5 pp is 0.05), otherwise the delta over the total | `metrics`, `top`, `min_abs_delta`, `skip` |
 | `threshold` | single, rows | the value crossed `above` (or `below`) since the comparison period | 0.5 plus half the distance past the threshold | `metric`, `above` or `below`, `rows` |
+| `standing` | series | where the latest bucket stands among those before it (`min_buckets`, 5 with itself): strong above three quarters of them, weak below three quarters, else normal; the bucket the cafe opened in and a partial last one do not count. It needs no comparison | 1 | `metric`, `min_buckets`, `style` |
 | `record` | series | the latest bucket is the best of the series (D19): the highest, the lowest where down is good; a partial last bucket and buckets without trading days do not count; "since opening" only when the series starts at the first sale. It needs no comparison | 0.3 plus the margin over the previous best | `metric`, `min_buckets`, `style` |
 | `slice_movers` | rows | a group's contributive AOV moved by at least `min_abs_delta` (in the currency); the sentence says whether it is in more or fewer orders (penetration) or more or less is spent on it per order (category AOV), by the larger of the two log ratios (the LMDI split of the row), or that the group is new or gone. The query needs `penetration`, `category_aov` and `contributive_aov` | the delta over the total contributive AOV (the AOV) | `top`, `min_abs_delta`, `skip` |
 | `top_entries` | rows | a member of a `top` query was not in the prior top n: it is new at its rank, with the rank it had (`prior_rank`, see "Queries and the compiler") or "not sold" | 0.05 plus 0.15 for the rank (the first is the most) | `top`, `skip` |
@@ -1252,8 +1263,8 @@ visual and in the Telegram text (the visual's text form).
 ### Sentences on the charts (plan 9.8)
 
 A report says where its sentences go with `insights: chart | none` (default `none`, so a new
-report never gets an empty tile; the weekly report has `chart`, the stock alert and the category
-deep dive stay `none`). With `chart`, each card carries the sentences of its own component at its
+report never gets an empty tile; the daily and weekly reports have `chart`, the monthly lists its
+findings in a card of their own, the stock alert and the category deep dive stay `none`). With `chart`, each card carries the sentences of its own component at its
 foot, under the visual and above the component's `note`, at the `hint` size, each with a dot in
 the tone's colour, a thin rule above them, wrapped to the card's width, **at most 2 per chart**
 (`CHART_MAX`). The rule is that the page is read chart first and the sentences confirm what the
@@ -1270,7 +1281,7 @@ report, for `deliver.when: insight`, the text blocks and the bundle.
   shows nothing.
 - `check_size` keeps two lines free in the slot of a component that has rules (its own or
   `insights_from`) when the report is `chart`, so a grid that fits the chart must also fit its
-  sentences. That is why the weekly overview has rows `[1.35, 4]` and the details page `[6.2, 4]`.
+  sentences.
 
 **`insights_from`.** A card of a single number (the KPI cards) has no result to read a sentence
 from, and the sentence about it comes from another query (net sales split into orders and AOV). A
@@ -1289,7 +1300,7 @@ page-wide `collect` of the candidates (for the text blocks and `insights.pages`)
 `deliver.when: insight` reads the candidates. The bundle has `insights` and `insights_status` on
 every slot and `insights` in the `report` object.
 
-The rules of the weekly report, with the 22 Nov 2026 run for the wording (`insights.yml`):
+The rules of the first weekly report, with the 22 Nov 2026 run for the wording (`insights.yml`):
 
 | Component | Rule | Type | Says, for example |
 | --- | --- | --- | --- |

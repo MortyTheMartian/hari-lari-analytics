@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: google_rating
+title: What do guests say?
+description: >-
+  Our own rating on Google and the number of ratings, at the end of the period against the
+  latest download before it (config/google_rating.csv, optional). No competitors.
+hint: >-
+  {% if meta.empty %}No download yet: add config/google_rating.csv (date, rating, reviews){% else %}Our
+  own rating on Google{% endif %}
+params: { period: L1M }
+query: { source: google_rating, options: { window: $period } }
+facet: { by: metric, values: [google_rating, google_reviews], layout: row }
+visual: { type: kpi_card, card: false }

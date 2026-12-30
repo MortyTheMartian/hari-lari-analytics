@@ -23,6 +23,22 @@ def empty_page_area(size: PageSize) -> Rect:
     return (f.left, f.bottom, f.right - f.left, f.top - f.bottom)
 
 
+def speaks(slot: SlotRun) -> bool:
+    """The slot's visual draws the sentences of its own component (the verdict)."""
+    return visuals.get(slot.slot.visual).speaks
+
+
+def page_sentences(page: PageRun) -> list:
+    """The page's sentences for a list of findings: those a verdict on the page does not say, each
+    once (a group and its only subgroup can have the same name and figures)."""
+    said = [i for s in page.slots if speaks(s) for i in s.insights]
+    once = {}
+    for insight in page.insights:
+        if insight not in said:
+            once.setdefault(insight.text, insight)
+    return list(once.values())
+
+
 QUIET = "✓ nothing stands out"
 NO_COMPARISON = "no comparison"
 
@@ -49,7 +65,9 @@ def draw_slot(
         area = visuals.card(area, slot.title, slot.hint)
     if slot.note:
         area = visuals.note(area, slot.note)
-    if slot.draw_insights:
+    if speaks(slot):
+        insights = slot.insights
+    elif slot.draw_insights:
         if slot.insights:
             area = visuals.foot(area, *_sentences(slot))
         elif slot.slot.card and slot.status in ("quiet", "no_comparison"):
@@ -71,7 +89,9 @@ def slack(scratch: Figure, theme: Theme, slot: SlotRun, insights: Sequence) -> f
     if slot.note:
         area = visuals.note(area, slot.note)
     used = 0.0
-    if slot.draw_insights and slot.insights:
+    if speaks(slot):
+        insights = slot.insights
+    elif slot.draw_insights and slot.insights:
         used = visuals.foot_points(len(visuals.foot_lines(area, *_sentences(slot))), theme)
         area = area.sub(0, area.points_y(used), 1, max(1 - area.points_y(used), 0.05))
     unused = 0.0
@@ -92,10 +112,11 @@ def render_page(
 ) -> tuple[Figure, list[Overflow]]:
     """A page as a figure, and the texts that run over their slots."""
     size = PAGE_SIZES[run.report.spec.page]
+    sentences = page_sentences(page)
     rects = [s.slot.rect for s in page.slots]
     if size.fit and page.page.empty_message is None:
         scratch = visuals.page(theme, size)
-        room = [slack(scratch, theme, s, page.insights) for s in page.slots]
+        room = [slack(scratch, theme, s, sentences) for s in page.slots]
         specs = [s.slot.spec for s in page.slots]
         grid, size = layouts.shrink_rows(page.page.grid, specs, room, size)
         rects = [layouts.slot_rect(grid, s, size) for s in specs]
@@ -109,7 +130,7 @@ def render_page(
     drawn = []
     for slot, rect in zip(page.slots, rects, strict=True):
         before = layouts.texts_of(fig)
-        draw_slot(fig, theme, slot, page.insights, rect)
+        draw_slot(fig, theme, slot, sentences, rect)
         drawn.append((slot.slot.ref.where, rect, layouts.drawn_texts(fig, before)))
     overflows = layouts.find_overflows(fig, drawn) if check_overflow else []
     return fig, overflows

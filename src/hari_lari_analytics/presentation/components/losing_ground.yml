@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: losing_ground
+title: What is losing ground?
+description: >-
+  The items whose net sales fell most against the period before, the largest fall first; an
+  item that is no longer sold is in the list with zero.
+hint: Largest fall in net sales{% if meta.compare_ok %} vs {{ meta.window.compare_label }}{% endif %}
+params: { period: L1M }
+query:
+  model: fct_sales_lines
+  dimensions: [adjusted_item]
+  metrics: [net_sales, items_sold]
+  where: { category_group_level_1: [food, drink, consignment] }  # no open-price entries
+  window: $period
+  compare: prior
+  keep_prior_only: true
+transforms:
+  - sort_limit: { by: net_sales_delta, desc: false, n: 6 }
+visual: { type: table, deltas: { net_sales: delta, items_sold: delta } }

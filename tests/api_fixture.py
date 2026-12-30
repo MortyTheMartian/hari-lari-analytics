@@ -27,7 +27,10 @@ def _items() -> pd.DataFrame:
         (4, "Nasi Campur", "Mains", False),
         (6, "Custom Amount", "Uncategorized", False),
     ]
-    return pd.DataFrame(rows, columns=["id", "name", "category.name", "is_deleted"])
+    items = pd.DataFrame(rows, columns=["id", "name", "category.name", "is_deleted"])
+    created = {1: "2026-09-01", 2: "2026-10-01", 3: "2026-10-09", 4: "2026-09-20", 6: "2026-09-01"}
+    items["created_at"] = pd.to_datetime(items["id"].map(created))  # 3: after its first sale
+    return items
 
 
 def _item_variants() -> pd.DataFrame:

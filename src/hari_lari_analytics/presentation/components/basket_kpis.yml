@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: basket_kpis
+title: The basket
+description: >-
+  How much and what an order holds: the average order value, the items per order, the share of
+  the orders with a drink that also have food, and the share of the orders with food that also
+  have a drink (food and drink by config/category_group.csv).
+params: { period: L1M }
+query:
+  model: fct_orders
+  metrics: [aov, items_per_order, food_attach_rate, drink_attach_rate]
+  window: $period
+  compare: prior
+facet: { by: metric, layout: grid(1x4) }
+visual: { type: kpi_card }
+insights_from: [basket_moves]

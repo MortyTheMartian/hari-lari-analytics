@@ -34,6 +34,7 @@ from hari_lari_analytics.warehouse.inputs import (
     load_aliases,
     load_calendar_events,
     load_category_groups,
+    load_google_rating,
     load_run,
 )
 from hari_lari_analytics.warehouse.model_specs import model_sql
@@ -124,6 +125,10 @@ SEED_SOURCES = {
         {"date_from": "date", "date_to": "date", "kind": "varchar", "name": "varchar"},
         required=False,
     ),
+    "google_rating": Source(
+        {"date": "date", "rating": "double", "reviews": "bigint"},
+        required=False,
+    ),
 }
 
 
@@ -131,6 +136,10 @@ SEED_FILES = {
     "item_aliases": ("item_aliases.csv", load_aliases),
     "category_groups": ("category_group.csv", load_category_groups),
     "calendar_events": ("calendar_events.csv", load_calendar_events),
+}
+# read when it is there: a config location without it is complete
+OPTIONAL_SEED_FILES = {
+    "google_rating": ("google_rating.csv", load_google_rating),
 }
 
 
@@ -141,10 +150,12 @@ class Seeds:
     item_aliases: pd.DataFrame
     category_groups: pd.DataFrame
     calendar_events: pd.DataFrame | None = None
+    google_rating: pd.DataFrame | None = None
 
     @classmethod
     def from_dir(cls, config_dir: Path) -> Seeds:
-        return cls(**{name: load(config_dir / file) for name, (file, load) in SEED_FILES.items()})
+        files = {**SEED_FILES, **OPTIONAL_SEED_FILES}
+        return cls(**{name: load(config_dir / file) for name, (file, load) in files.items()})
 
     @classmethod
     def load(cls, location: str | Path) -> Seeds:

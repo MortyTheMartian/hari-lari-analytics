@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: week_verdict
+title: The verdict
+description: >-
+  Where the last complete week stands among the last eight, in one sentence, and what moved net
+  sales against the week before (orders or the average order).
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  metrics: [net_sales]
+  window: L8W
+  compare: none
+visual: { type: banner }
+insights: [verdict]
+insights_from: [net_sales_drivers]

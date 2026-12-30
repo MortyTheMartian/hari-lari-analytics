@@ -98,4 +98,9 @@ def execute(spec: Query | SourceQuery, ctx: QueryContext) -> Result:
     return fn(ctx, parsed)
 
 
-from hari_lari_analytics.analysis.queries import lines_export, notes  # noqa: E402, F401
+from hari_lari_analytics.analysis.queries import (  # noqa: E402, F401
+    google_rating,
+    lines_export,
+    notes,
+    operations,
+)

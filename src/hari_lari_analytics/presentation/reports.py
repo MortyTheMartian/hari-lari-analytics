@@ -249,8 +249,17 @@ _OLD_DELIVER_KEYS = {
 }
 
 
+class DeliverWhenEmpty(_Strict):
+    """What a report sends when its window has no sales (a closed day): this text alone, as a
+    message to every audience of `to`, instead of their messages."""
+
+    window: str = "$period"  # a window name, or a parameter such as $period
+    text: str  # a template, with the names of a text line (no files_url)
+
+
 class DeliverSpec(_Strict):
     when: list[Condition] = []
+    when_empty: DeliverWhenEmpty | None = None
     to: list[DeliverEntry] = []
 
     @model_validator(mode="before")
@@ -776,7 +785,11 @@ def facet_count(bound: BoundComponent) -> int | None:
 
 
 def has_rules(bound: BoundComponent) -> bool:
-    """The component has insight rules, its own or from its `insights_from`."""
+    """The component has insight rules, its own or from its `insights_from`, whose sentences go
+    under its visual; a visual that draws them itself (a banner) needs no room for them."""
+    visual = bound.spec.visual
+    if visual is not None and visuals.get(visual.type).speaks:
+        return False
     return bool(bound.spec.insights or bound.spec.insights_from)
 
 
@@ -1088,6 +1101,8 @@ def _delivery_problems(report: Report, page_ids: set[str]) -> list[str]:
             problems.append(f"deliver.when.{i}: unknown insight rule {condition.insight}")
         if condition.rows and condition.rows not in report.components:
             problems.append(f"deliver.when.{i}: no component {condition.rows}")
+    if deliver.when_empty is not None:
+        problems += _when_empty_problems(report, deliver.when_empty)
     has = {"pdf": spec.outputs.pdf, "xlsx": bool(spec.outputs.xlsx), "json": True}
     settings = project()
     png = spec.outputs.png
@@ -1156,6 +1171,39 @@ def _delivery_problems(report: Report, page_ids: set[str]) -> list[str]:
             for f in entry.publish.files:
                 if not has[f]:
                     problems.append(f"{where}: publish.files: {f} is not an output of the report")
+    return problems
+
+
+def when_empty_window(report: Report, empty: DeliverWhenEmpty) -> str:
+    """The window of `deliver.when_empty`, its parameter replaced by the report's value."""
+    if empty.window.startswith("$"):
+        return str(report.params[empty.window[1:]])
+    return empty.window
+
+
+def _when_empty_problems(report: Report, empty: DeliverWhenEmpty) -> list[str]:
+    where = "deliver.when_empty"
+    problems = []
+    if empty.window.startswith("$") and empty.window[1:] not in report.params:
+        problems.append(f"{where}.window: the report has no parameter {empty.window[1:]}")
+    else:
+        try:
+            parse_window(when_empty_window(report, empty))
+        except Exception as error:
+            problems.append(f"{where}.window: {error}")
+    names_ok = {*REPORT_VARIABLES, *report.params}
+    try:
+        unknown = template_names(empty.text) - names_ok
+    except jinja2.TemplateSyntaxError as error:
+        problems.append(f"{where}.text: {error.message}")
+    else:
+        if unknown:
+            problems.append(
+                f"{where}.text: {', '.join(sorted(unknown))} is not available "
+                f"({', '.join(sorted(names_ok))})"
+            )
+    if not report.spec.deliver.to:
+        problems.append(f"{where}: there is no deliver.to to send it to")
     return problems
 
 

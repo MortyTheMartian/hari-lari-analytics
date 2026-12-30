@@ -1,13 +1,16 @@
-"""The charts: bar_trend, hbar, dot_plot, stacked_share_bar, heatmap, scatter_quadrant and
-waterfall. Their labels come from `present.py`; the raw values only place the marks."""
+"""The charts: bar_trend, stacked_trend, hbar, dot_plot, stacked_share_bar, heatmap,
+scatter_quadrant and waterfall. Their labels come from `present.py`; the raw
+values only place the marks."""
 
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.ticker import FuncFormatter
 from pydantic import Field, model_validator
 
+from hari_lari_analytics.analysis.compiler import Query
 from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.presentation import formats
 from hari_lari_analytics.presentation.present import Presentation, Row, present
@@ -35,6 +38,7 @@ from hari_lari_analytics.presentation.visuals.common import (
     numbers,
     series_rows,
     text_color,
+    time_column,
 )
 from hari_lari_analytics.presentation.visuals.theme import Token
 
@@ -96,6 +100,7 @@ class BarTrendOptions(Options):
     metric: str | None = None  # default: the facet's metric, else the first of the result
     line: str | None = None  # a second metric as a line below the bars (orders under sales)
     prior: bool = True  # the prior period as a tick on each bar, when the comparison is valid
+    prior_label: str = "prior period"  # what the legend calls the ticks
     growth: bool = True  # the change against the previous bucket, when the result has it
     labels: bool = True  # the value above each bar
     highlight: Highlight | None = None
@@ -182,14 +187,14 @@ def bar_trend(area: Area, result: Result, options: BarTrendOptions, ctx: DrawCon
     ax.yaxis.set_major_formatter(_value_formatter(result, metric))
     ax.set_xticks(idx, bucket_ticks(result, rows))
     ax.set_xlim(-0.6, len(rows) - 0.4)
-    ax.set_ylim(min(0, min(values)), max(high, 1) * (1.2 if growth else 1.12))
+    ax.set_ylim(min(0, min(values)), (high if high > 0 else 1) * (1.2 if growth else 1.12))
     kinds = mark_events(ax, area, result, rows, list(idx)) if options.events else []
 
     if options.line:
         _line_strip(area, result, rows, texts, options.line, idx, ax, (left, legend_h, strip_h))
     entries = []
     if prior:
-        entries.append(("—", tick, "prior period"))
+        entries.append(("—", tick, options.prior_label))
     entries += _small_entry(rows) + event_entries(kinds)
     if entries:
         legend(area, entries, left, 0)
@@ -227,9 +232,157 @@ def _line_strip(area, result, rows, texts, line: str, idx, bars_ax, rect) -> Non
             fontsize=theme.size("small"),
             color=theme.color("muted"),
         )
-    ax.set_ylim(0, max(max(values + [0]), 1) * 1.5)
+    # room for the number over the highest point, below the dates of the bars
+    room = min(area.points_y(theme.size("small") + 12) / h, 0.6)
+    ax.set_ylim(0, max(max(values + [0]), 1) / (1 - room))
     label = result.meta.metrics[line].label
     area.text(0, y + h / 2, label, role="label", color="muted", va="center")
+
+
+# --- stacked_trend --------------------------------------------------------------------------
+
+
+class StackedTrendOptions(Options):
+    metric: str | None = None  # default: the facet's metric, else the first of the result
+    growth: bool = True  # the change of the total against the previous bucket, when there is one
+    labels: bool = True  # the value inside each part that has the room
+    events: bool = True  # mark the buckets with a holiday, closure or promotion
+
+
+def _stacked_check(options: StackedTrendOptions, query, shape, registry) -> None:
+    need_metrics("stacked_trend", "metric", [options.metric], query)
+    if not isinstance(query, Query):
+        return
+    if len(query.dimensions) != 2:
+        raise VisualError(
+            "visual stacked_trend: the query groups by the time and by one more dimension, "
+            f"not by {', '.join(query.dimensions) or 'nothing'}"
+        )
+    if not query.totals:
+        raise VisualError(
+            "visual stacked_trend: the value above a bar is the bucket's total, so the query "
+            "needs `totals: true`"
+        )
+
+
+def _member_order(result: Result, dim_id: str, members: list) -> list[tuple[object, int]]:
+    """The members of the stacked dimension from the bottom up, each with the number of its
+    colour: the order of the dimension's labels where it has them, so that a group keeps its
+    colour in every report, else the order of the result (largest first)."""
+    known = list(result.meta.dimensions[dim_id].labels)
+    first = [(m, known.index(m)) for m in known if m in members]
+    rest = [m for m in members if m not in known]
+    return first + [(m, len(known) + i) for i, m in enumerate(rest)]
+
+
+@visual(
+    "stacked_trend",
+    StackedTrendOptions,
+    accepts=("series",),
+    min_size=(0.25, 0.25),
+    check=_stacked_check,
+)
+def stacked_trend(
+    area: Area, result: Result, options: StackedTrendOptions, ctx: DrawContext
+) -> None:
+    """Bars along time split into the parts of a second dimension (the category groups), with the
+    total and its change against the previous bucket above each bar."""
+    theme = area.theme
+    metric = metric_of("stacked_trend", result, options.metric, ctx.metric)
+    time = time_column(result)
+    dim_id = next(d for d in result.meta.dimensions if d != time)
+    pres = present(result, "compact")
+    rows = series_rows(result, pres)
+    if not rows:
+        return
+    df = result.df
+    starts = list(dict.fromkeys(df[time].iloc[r.position] for r in rows))
+    slot_of = {start: i for i, start in enumerate(starts)}
+    totals: list[Row | None] = [None] * len(starts)
+    for r in pres.rows:
+        start = df[time].iloc[r.position]
+        if r.kind == "total" and start in slot_of:
+            totals[slot_of[start]] = r
+    parts: dict[object, dict[int, Row]] = {}
+    for r in rows:
+        key = None if pd.isna(df[dim_id].iloc[r.position]) else df[dim_id].iloc[r.position]
+        parts.setdefault(key, {})[slot_of[df[time].iloc[r.position]]] = r
+
+    legend_h = area.points_y(LEGEND_POINTS)
+    left = area.points_x(theme.size("label") * 4)
+    bottom = legend_h + area.points_y(theme.size("label") * 3.2 + 5)
+    ax = area.axes(left, bottom, 1 - left, 1 - bottom)
+    _style(ax, area)
+    growth = options.growth and f"{metric}_growth" in pres.columns
+    heights = [float(t[metric].value or 0) if t is not None else 0.0 for t in totals]
+    high = max(heights) or 1
+    top = high * (1.2 if growth else 1.12)
+    least = top * area.theme.size("small") * 1.5 * POINT / (area.inches[1] * (1 - bottom))
+    base_line = np.zeros(len(starts))
+    # a bar too narrow for a number gets none: thirteen weeks beside another chart
+    bar_w = area.inches[0] * (1 - left) / (len(starts) + 0.2) * 0.62
+    roomy = bar_w >= 5 * theme.size("small") * 0.75 * POINT
+    entries = []
+    for key, number in _member_order(result, dim_id, list(parts)):
+        cells = {i: r[metric] for i, r in parts[key].items()}
+        values = np.array(
+            [float(cells[i].value or 0) if i in cells else 0 for i in slot_of.values()]
+        )
+        if not values.any():
+            continue
+        color = theme.series_color(number)
+        ax.bar(range(len(starts)), values, 0.62, bottom=base_line, color=color, edgecolor="none")
+        if options.labels and roomy:
+            for i, value in enumerate(values):
+                if value >= least:
+                    ax.text(
+                        i,
+                        base_line[i] + value / 2,
+                        cells[i].text,
+                        ha="center",
+                        va="center",
+                        fontsize=theme.size("small"),
+                        color=theme.color("card"),
+                    )
+        base_line = base_line + values
+        label = next(iter(parts[key].values()))[dim_id].text
+        entries.append(("■", color, label))
+    for i, total in enumerate(totals):
+        if total is None:
+            continue
+        ax.annotate(
+            total[metric].text,
+            (i, base_line[i]),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            fontsize=theme.size("label"),
+            fontweight="semibold",
+            color=text_color(theme, total[metric]),
+        )
+        cell = total.cells.get(f"{metric}_growth") if growth else None
+        if cell is not None and cell.value is not None:
+            ax.annotate(
+                cell.text,
+                (i, base_line[i]),
+                xytext=(0, 13),
+                textcoords="offset points",
+                ha="center",
+                fontsize=theme.size("small"),
+                fontweight="semibold",
+                color=change_color(theme, cell),
+            )
+    ax.yaxis.set_major_formatter(_value_formatter(result, metric))
+    one_each = [next(r for r in rows if df[time].iloc[r.position] == s) for s in starts]
+    ax.set_xticks(range(len(starts)), bucket_ticks(result, one_each))
+    ax.tick_params(axis="x", pad=8)  # room for the event marks, which would cover a low part
+    ax.set_xlim(-0.6, len(starts) - 0.4)
+    ax.set_ylim(0, top)
+    if options.events:
+        entries += event_entries(
+            mark_events(ax, area, result, one_each, list(range(len(starts))), y=-0.025)
+        )
+    legend(area, entries, left, 0)
 
 
 # --- hbar and dot_plot -----------------------------------------------------------------------
@@ -348,6 +501,7 @@ def dot_plot(area: Area, result: Result, options: DotPlotOptions, ctx: DrawConte
             edgecolor=theme.color("muted"),
             lw=1.1,
             zorder=3,
+            clip_on=False,  # a dot at zero is a whole dot
         )
         high = max(high, *prior_values)
     change = next((c for c in (f"{metric}_delta", f"{metric}_change") if c in pres.columns), None)
@@ -356,8 +510,8 @@ def dot_plot(area: Area, result: Result, options: DotPlotOptions, ctx: DrawConte
     ]
     alphas = [PALE if r.small else 1.0 for r in rows]
     for y, v, color, alpha in zip(yy, values, colors, alphas, strict=True):
-        ax.scatter([v], [y], s=46, color=color, alpha=alpha, zorder=4)
-    ax.set_xlim(0, max(high, 1e-9) * 1.2)
+        ax.scatter([v], [y], s=46, color=color, alpha=alpha, zorder=4, clip_on=False)
+    ax.set_xlim(-0.03 * max(high, 1e-9), max(high, 1e-9) * 1.2)
     ax.xaxis.set_major_formatter(_value_formatter(result, metric))
     if options.labels:
         for i, (y, r) in enumerate(zip(yy, rows, strict=True)):
