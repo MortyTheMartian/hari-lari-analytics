@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: weekday_levels
+title: Which days were strong or weak?
+description: >-
+  Net sales per day of the week, each with the average of the same weekday in the four weeks
+  before as a tick.
+hint: Net sales in IDR · line = average of the same weekday in the 4 weeks before
+params: { period: L1W }
+query:
+  model: fct_sales_lines
+  dimensions: [bucket]
+  grain: day
+  metrics: [net_sales]
+  window: $period
+  compare: none
+transforms: [usual_level]
+visual: { type: bar_trend, prior_label: usual level, growth: false }

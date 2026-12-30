@@ -78,7 +78,8 @@ def _focaccia_replaced(tables: Tables) -> None:
     items = tables["items"]
     items.loc[items["name"] == "Focaccia Tomato", "is_deleted"] = True
     live = pd.DataFrame(
-        [(7, "Focaccia Tomato Special", "Snacks (Focaccia)", False)], columns=items.columns
+        [(7, "Focaccia Tomato Special", "Snacks (Focaccia)", False, pd.Timestamp("2026-10-09"))],
+        columns=items.columns,
     )
     tables["items"] = pd.concat([items, live], ignore_index=True)
 

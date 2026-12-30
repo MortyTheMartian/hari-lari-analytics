@@ -1,0 +1,13 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: look_ahead
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: rows
+  csv: |
+    kind,note
+    event,"No holiday, closure or promotion in the calendar, 14 Oct to 20 Oct"
+    order,"Reorder: Latte-Hot (0), Latte-Cold (3)"

@@ -1,66 +1,74 @@
 # yaml-language-server: $schema=../schema/report.schema.json
 id: weekly
-title: Sales report
+title: Weekly report
 description: >-
-  The weekly sales report: the cover with the full history and
-  the three periods, then per period (14 days, 6 weeks, 3 months) the overview, the categories
-  and the items, hours and payments. Sent to the owners every Monday at 04:00 for the week that
-  ended on Sunday.
-kicker: Hari Lari Cafe
+  The weekly report, at most five minutes, as a phone scroll: the last complete week against the
+  week before and against the last eight. The first page is also the photo: the verdict, the key
+  figures, eight weeks by category group, the days against their usual level and the category
+  groups. The second page is what sold (the categories, the top items, the new items), the third
+  the discounts and the week ahead. Sent to the owners every Monday at 04:00 for the
+  week that ended on Sunday.
+kicker: Hari Lari Cafe · Weekly
 footer: Hari Lari Cafe · Moka POS sales
+params: { period: L1W }
+page: phone
+min_n: 5  # an item of a week has 5 to 40 orders, a day about 25; the week itself about 150
 schedule: { cron: "0 4 * * 1" }
 outputs:
   pdf: true
-  png: [cover]
+  photo: [week]
   text: [weekly_caption]
   xlsx: [lines_export]
 text_blocks:
   weekly_caption:
-    - text: "Hari Lari weekly sales report\nWeek {{ anchor_week }} · {{ anchor | days_ending(7) }}"
+    - text: "Hari Lari weekly · week {{ anchor_week }} · {{ anchor | days_ending(7) }}"
+    - component: week_verdict
     - component: week_kpis
-    - text: "Change vs previous week ({{ anchor | days_ending(7, before=7) }})"
-    - component: last_sale
     - text: "PDF and Excel lines: {{ files_url }}"
 # each chart with rules draws its sentences at its foot (docs/components.md, "Insights")
 insights: chart
 deliver:
   to:
     - audience: owners
-      image: cover
+      image: photo
       documents: [pdf]
       text: weekly_caption
       publish: { name: "{{ anchor }} (week {{ anchor_week }})", files: [pdf, xlsx] }
 pages:
-  - id: cover
-    title: Sales report
-    params: { period: full }
-    grid: { columns: 12, rows: [4, 1, 10, 6] }
+  - id: week
+    title: How was the week?
+    grid: { columns: 12, rows: [0.9, 2.2, 3.2, 2.9, 2.4] }  # inches, roughly
     slots:
-      - { component: full_history_kpis, row: 1, col: 1, span: 12 }
-      - { component: full_history_amounts, row: 2, col: 1, span: 8, card: false }
-      - { component: last_sale, row: 2, col: 9, span: 4, card: false }
-      - { component: period_summaries, row: 3, col: 1, span: 12 }
-      - { component: data_notes, row: 4, col: 1, span: 12 }
-  - repeat: { period: [L14D, L6W, L3M] }
-    when_empty: { title: Overview, message: No sales in this period }
-    pages:
-      - id: overview
-        title: Overview
-        grid: { columns: 12, rows: [1.35, 4] }  # the key figures keep two lines for their sentences
-        slots:
-          - { component: period_kpis, row: 1, col: 1, span: 12 }
-          - { component: sales_trend, row: 2, col: 1, span: 8 }
-          - { component: key_figures, row: 2, col: 9, span: 4 }
-      - id: categories
-        title: Categories
-        grid: { columns: 12, rows: [1] }
-        slots:
-          - { component: category_contributive_aov, row: 1, col: 1, span: 12 }
-      - id: details
-        title: Items, hours & payments
-        grid: { columns: 12, rows: [6.2, 4] }  # row 2 keeps two lines for the sentences
-        slots:
-          - { component: top_items, row: 1, col: 1, span: 7 }
-          - { component: orders_by_hour, row: 1, col: 8, span: 5 }
-          - { component: discount_codes, row: 2, col: 1, span: 7 }
-          - { component: payment_types, row: 2, col: 8, span: 5 }
+      - { component: week_verdict, row: 1, col: 1 }
+      - component: period_kpis
+        row: 2
+        col: 1
+        with: { facet: { layout: grid(2x2) }, visual: { sparkline: false }, insights_from: [] }
+      - { component: category_group_trend, row: 3, col: 1, params: { period: L8W } }
+      - { component: weekday_levels, row: 4, col: 1 }
+      - { component: category_groups, row: 5, col: 1, with: { visual: { style: compact } } }
+  - id: menu
+    title: What sold?
+    grid: { columns: 12, rows: [5, 3.8, 2.8] }
+    slots:
+      - { component: category_changes, row: 1, col: 1, with: { visual: { style: compact }, insights: [group_sales] } }
+      - component: top_items
+        row: 2
+        col: 1
+        with:
+          title: Top 10 items
+          hint: "By net sales · Δ items against the week before"
+          query: { dimensions: [adjusted_item], top: { n: 10, by: net_sales } }
+          visual: { columns: [items_sold, net_sales], bars: [], deltas: { items_sold: delta }, style: compact }
+          insights: [top_entries]
+      - { component: new_items, row: 3, col: 1, with: { visual: { style: compact } } }
+  - id: next
+    title: Discounts, and what is next
+    grid: { columns: 12, rows: [2.6, 1.4, 1] }
+    slots:
+      - component: discount_codes
+        row: 1
+        col: 1
+        with: { visual: { columns: [orders, discounts, discount_rate] } }
+      - { component: look_ahead, row: 2, col: 1 }
+      - { component: data_notes, row: 3, col: 1 }

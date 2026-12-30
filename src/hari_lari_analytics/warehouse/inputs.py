@@ -19,6 +19,8 @@ CATEGORY_GROUPS_LEVEL_1 = ["food", "drink", "consignment"]
 CALENDAR_EVENT_COLUMNS = ["date_from", "date_to", "kind", "name"]
 CALENDAR_EVENT_KINDS = ["holiday", "closure", "promotion", "other"]
 
+GOOGLE_RATING_COLUMNS = ["date", "rating", "reviews"]
+
 
 class InputError(Exception):
     """The input files are missing, ambiguous or do not have the expected structure."""
@@ -212,4 +214,27 @@ def load_calendar_events(path: Path) -> pd.DataFrame:
     duplicated = df.loc[df.duplicated(["date_from", "kind", "name"]), "name"].tolist()
     if duplicated:
         raise InputError(f"{path.name}: event listed more than once: {duplicated}")
+    return df
+
+
+def load_google_rating(path: Path) -> pd.DataFrame:
+    """Read the cafe's own Google rating, one row per download: the day, the average rating (1 to
+    5) and the number of ratings so far, as the Places API gives them (`rating` and
+    `userRatingCount`). The file is optional: without it the reports say that there is none."""
+    if not path.exists():
+        return pd.DataFrame(columns=GOOGLE_RATING_COLUMNS)
+    df = _read_csv(path, GOOGLE_RATING_COLUMNS)[GOOGLE_RATING_COLUMNS]
+    parsed = pd.to_datetime(df["date"].str.strip(), format="%Y-%m-%d", errors="coerce")
+    if parsed.isna().any():
+        bad = df.loc[parsed.isna(), "date"].tolist()[:5]
+        raise InputError(f"{path.name}: 'date' must be a date (YYYY-MM-DD), got {bad}")
+    df["date"] = parsed.dt.date
+    for column in ["rating", "reviews"]:
+        df[column] = pd.to_numeric(df[column].str.strip(), errors="coerce")
+    if not df["rating"].between(1, 5).all():
+        raise InputError(f"{path.name}: 'rating' must be a number from 1 to 5")
+    if not (df["reviews"].ge(0) & df["reviews"].mod(1).eq(0)).all():
+        raise InputError(f"{path.name}: 'reviews' must be a whole number")
+    if df["date"].duplicated().any():
+        raise InputError(f"{path.name}: a date is listed more than once")
     return df

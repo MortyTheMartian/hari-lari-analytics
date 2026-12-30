@@ -116,7 +116,10 @@ def dimension_label(result: Result, dim_id: str, value: Any) -> str:
         grain = result.meta.grain or {"sale_date": "day", "sale_week": "week"}.get(dim_id, "month")
         bucket = next((b for b in result.meta.buckets if b.start == day), None)
         return formats.bucket_label(day, bucket.end if bucket else day, grain)
-    return dim.value_label(plain(value) if not isinstance(value, str) else value)
+    shown = plain(value) if not isinstance(value, str) else value
+    if isinstance(shown, date) and not isinstance(shown, datetime) and shown not in dim.labels:
+        return formats.short_day(shown)
+    return dim.value_label(shown)
 
 
 class _Presenter:

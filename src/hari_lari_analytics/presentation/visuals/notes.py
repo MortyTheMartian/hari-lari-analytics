@@ -1,5 +1,6 @@
-"""Text visuals: `notes_card` (a list of rows as short notes) and `insights` (the sentences of
-the insight engine). Both have a plain-text form for the message text."""
+"""Text visuals: `notes_card` (a list of rows as short notes), `insights` (the sentences of the
+insight engine) and `banner` (the verdict of a page). All have a plain-text form for the message
+text."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from hari_lari_analytics.presentation.visuals import (
     DrawContext,
     Options,
     VisualError,
+    base,
     visual,
     wrap,
 )
@@ -150,3 +152,57 @@ def insights(area: Area, result: Result, options: InsightsOptions, ctx: DrawCont
         return
     items = [("●", theme.tone_color(i.tone), wrap(i.text, area, "body", 0.95)) for i in shown]
     _draw_items(area, items)
+
+
+# --- banner --------------------------------------------------------------------------------
+
+
+class BannerOptions(Options):
+    empty: str = "No verdict: too few orders or too short a history"
+    card: bool = True  # draw the coloured card behind it
+
+
+BANNER_PAD = 11  # points between the card's edge and the text
+HEAD_STEP, MORE_STEP = 1.4, 1.5  # line steps, in the size of the role
+
+
+def _banner_lines(area: Area, options: BannerOptions, ctx: DrawContext):
+    """The first sentence as the headline and the others under it, wrapped to the width."""
+    said = [i.text for i in ctx.insights] or [options.empty]
+    width = 1 - 2 * area.points_x(BANNER_PAD)
+    head = wrap(said[0], area, "card_title", width * 0.94)  # semibold is wider than the estimate
+    return head, [line for text in said[1:] for line in wrap(text, area, "body", width)]
+
+
+def _banner_height(area: Area, result: Result, options: BannerOptions, ctx: DrawContext) -> float:
+    head, more = _banner_lines(area, options, ctx)
+    title, body = area.theme.size("card_title"), area.theme.size("body")
+    text = len(head) * title * HEAD_STEP + len(more) * body * MORE_STEP
+    return (text + 2 * BANNER_PAD - title * (HEAD_STEP - 1)) * POINT
+
+
+@visual(
+    "banner",
+    BannerOptions,
+    accepts=ALL_SHAPES,
+    min_size=(0.25, 0.06),
+    text=lambda result, options, ctx: [i.text for i in ctx.insights] or [options.empty],
+    height=_banner_height,
+    speaks=True,
+)
+def banner(area: Area, result: Result, options: BannerOptions, ctx: DrawContext) -> None:
+    """The verdict of a page: the component's best sentence large on a coloured card, the next
+    one small under it. Green for good, orange for bad, dark for a normal period."""
+    theme = area.theme
+    tone = ctx.insights[0].tone if ctx.insights else None
+    color = {"good": "good", "bad": "bad", "neutral": "text"}.get(tone or "", "muted")
+    if options.card:
+        base.card(area.fig, theme.palette, *area.rect, fill=theme.color(color))
+    head, more = _banner_lines(area, options, ctx)
+    x, y = area.points_x(BANNER_PAD), 1 - area.points_y(BANNER_PAD)
+    for line in head:
+        area.text(x, y, line, role="card_title", color="card", weight="semibold", va="top")
+        y -= area.points_y(theme.size("card_title") * HEAD_STEP)
+    for line in more:
+        area.text(x, y, line, role="body", color="card", va="top")
+        y -= area.points_y(theme.size("body") * MORE_STEP)

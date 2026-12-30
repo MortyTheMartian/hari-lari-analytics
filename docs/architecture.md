@@ -531,6 +531,9 @@ deliver:
 
 - **`deliver.when`** keeps today's meaning: without it a report is always delivered; with it,
   only when one of its conditions holds, else the report is `quiet` and nothing is sent.
+- **`deliver.when_empty`** is `{ window, text }`: when the window (default `$period`) has no
+  sales, every endpoint of `to` gets `text` alone as a message (a template with the names of a
+  text line, no `files_url`) instead of its entry's message. The report is still built and stored.
 - **`deliver.to`** is a list of messages. Each entry names an `audience` (one name or a list;
   the endpoints of all of them, each once) and what to send: `text` (a block of `outputs.text`),
   `image` (a page of `outputs.png`), `documents` (outputs: `pdf`, `xlsx`); at least one of them.
@@ -686,107 +689,74 @@ The reports in `src/hari_lari_analytics/presentation/reports/` are YAML files (t
 [components.md](components.md)); this section is the design of the ones that need a decision
 about what to show. The weekly report and the stock alert are described where they were built.
 
-### The daily report (plan t46, t47)
+### Which report answers what (30 Dec 2026)
 
-**What it is.** `reports/daily.yml`, built by the tick every morning for the day before, and
-compared with the same weekday one week earlier: on a Tuesday the report is for Monday and the
-comparison is last week's Monday (anchor = yesterday, comparison = anchor minus 7 days, never the
-previous day). It is one phone photo of two pages with a short caption, and a PDF.
+Each report has one reading time and one kind of decision; a number goes where it has enough
+orders behind it to mean something. One day has about 25 orders, so a list of items is noise in
+the daily and a finding in the monthly.
 
-**When and to whom.** `schedule: { cron: "0 5 * * *" }`: due every day, sent by the 05:00 tick,
-retried by the 06:00 one (D35). It is delivered to the `managers` audience, which is today the
-group "HL Reporting" (the endpoint `group`, as for the owners); a chat of its own for the managers
-is a change in `project.yml` only.
+| | Daily | Weekly | Monthly |
+| --- | --- | --- | --- |
+| Read in | 2 to 3 min | 5 min | 5 to 15 min |
+| Form | one phone page, sent as a photo | three phone pages (scroll), the first as the photo | five A4 pages (PDF), the first as the photo |
+| Question | Was yesterday normal, and what do I do today? | What changed, and what do we adjust next week? | Where are we heading, and what do we change on the menu? |
+| Compared with | the same weekday, last week and the last 8 | the week before, the last 8 weeks, the usual level of each weekday | the month before, and every month since opening |
+| Sent | every day 05:00, `managers` | Monday 04:00, `owners` | the 1st, 04:00, `owners` |
+| `min_n` | 10 | 5 | 10 |
 
-**The sections, uneven on purpose.** Three are detailed and answer the question of the morning
-("was yesterday good, and why"); the rest are one block each.
+All three open with a verdict (rule `standing`, visual `banner`): strong, normal or weak against
+the earlier periods, so an ordinary swing is called normal. All three use the groups of
+`config/category_group.csv` (food, drinks, consignment, open price and other) before the single
+categories. Nothing is shown whose data is not there: margins, labour, targets and expenses have
+no placeholder. The one exception is the Google rating, which the owner downloads by hand.
 
-| # | Section | Component | Weight | What it answers |
-| --- | --- | --- | --- | --- |
-| a | Headline | `day_kpis` | detailed | Net sales, orders, AOV and items sold against last week's same weekday, absolute and percent, with the sentences of what moved net sales and the AOV |
-| a2 | The last 8 same weekdays | `same_weekday_sales` | brief | Is the day inside its normal range? Holidays and closures marked (not in the first proposal: one day against one other day says little without it) |
-| b | Net sales through the day | `sales_through_day` | detailed | Where the gap to last week opened: the running total by hour, with last week's as ticks (the first proposal had net sales and orders per hour; a running total shows the same story in one line) |
-| d | Payments | `payment_types` | brief | The payment mix and its change; the order-type mix is not built |
-| c | What moved: categories | `category_changes` | detailed | The categories that gained or lost most, as figure and bar around zero, with items sold |
-| c2 | What moved: orders and AOV | `net_sales_bridge` | brief | The change of net sales split exactly into the effect of the orders and of the AOV |
-| e | Discounts | `discount_codes` | brief | Discount codes with orders, discounts given and discount rate; always shown, there is no threshold yet, and refunds and voids are not in it |
-| g | Data notes | `data_notes` | brief | A holiday, closure, partial day or late extraction on either day, so that a comparison that is not like for like is not read as a trend |
+### The daily report (plan t46)
 
-Left out so far: the items that moved (the categories only), the pointer to low stock (f, only a
-pointer to `stock_alert`), month to date, targets, labour and margin (t47, below). The caption has
-the day, the four key figures and the top three insight sentences.
+| Section | Component | What it answers |
+| --- | --- | --- |
+| Verdict | `day_verdict` | Is the day inside the range of its last 8 weekdays, and did orders or the AOV move it? |
+| Key figures | `day_kpis` | Net sales, orders, AOV and items against the same weekday last week |
+| The last 8 weekdays | `same_weekday_sales` | The range itself, with holidays and closures marked |
+| Net sales through the day | `sales_through_day` | At what hour the gap to last week opened |
+| Food, drinks and the rest | `category_groups` | Which side of the menu moved |
+| The week so far | `week_so_far` | Is the week on course against the same days last week? |
+| To do today | `to_do` | The cash to match, what to reorder, what to recount |
 
-**Open choices for the owner** (t46): the sections to keep or cut; the thresholds (the discount
-section, the size below which a figure is pale: `min_n: 10`, a day has about 25 orders); the
-audience; the time (05:00 is set, and moves by editing one cron); and how a closed day or a day
-with no comparison day is reported. Today a closed day builds a report whose cards each say "No
-sales in this period"; the choices are a short note instead, or no report (`deliver.when`).
+The categories, payments and discounts of the former second page are in the weekly report. A day
+without sales sends one text line instead of the photo (`deliver.when_empty`, owner, 13 Dec 2026).
 
-**Built with it.** The windows (`L1D` compares with the same weekday last week), the transforms
-`same_weekday` and `running_total`, `highlight: { last: true }` and `delta_bars` of the table, the
-`phone` page, `outputs.photo`, and a report's own `min_n` (docs/components.md).
+### The weekly report
 
-#### Revamp once margins and Jibble attendance are in (t47)
+| Page | Sections (component) | What it answers |
+| --- | --- | --- |
+| How was the week? | `week_verdict`, `period_kpis`, `category_group_trend`, `weekday_levels`, `category_groups` | Good or bad, on which days, and in food or in drinks? |
+| What sold? | `category_changes`, `top_items`, `new_items` | Which categories and items made the change, and do the new ones land? |
+| Discounts, and what is next | `discount_codes`, `look_ahead`, `data_notes` | What did we give away, and what do the next seven days bring? |
 
-The daily report is meant to become the operative daily P&L: what the day sold, what it cost to
-make and to staff, and what was left. Nothing below exists yet; the drafted places are marked
-with `t47` comments in `reports/daily.yml` and here, so the revamp is a matter of filling slots,
-not of redesigning the report. It needs the ops mart (t30) and the margin views (t33), and the
-personal-data rules of t29 apply: hours and costs, never an employee's name.
+`weekday_levels` holds each day against the average of the same weekday in the four weeks before
+(transform `usual_level`). The report replaced the sections L14D, L6W and L3M of the first one;
+their components are still there for other reports.
 
-The order of the page, with the new blocks where they would go (each against the same weekday
-one week earlier, like everything else):
+### The monthly report
 
-<!-- t47 revamp, page "The day", after the headline:
-     "The day in money": a second row of key figures under day_kpis, same 2x2 or 1x4 card grid.
-       gross margin (IDR) and margin % of net sales, labour cost % of net sales, sales per labour
-       hour. Cards say "coverage 87%" when only part of the items have a recipe (a margin
-       figure without its coverage is not shown). Component: day_money_kpis (new).
-     Open: the headline stays net sales first; the P&L order (sales, cost of goods, labour,
-       what is left) may replace the four cards once the owners say which numbers they act on. -->
+| Page | Sections (component) | What it answers |
+| --- | --- | --- |
+| Where are we heading? | `month_verdict`, `period_kpis`, `sales_per_open_day`, `category_group_trend` | Do we grow, also per open day? |
+| What do the categories say? | `category_group_trend`, `category_subgroups`, `category_penetration`, `category_changes`, `page_findings` | Which groups carry the growth, and which reach fewer orders? |
+| How do guests buy? | `basket_kpis`, `basket_sizes`, `aov_basket_bridge`, `discount_codes`, `page_findings` | Why did the AOV move, do drinks come with food, what do discounts cost? |
+| What does the menu do? | `top_items`, `new_items`, `losing_ground`, `unsold_items`, `page_findings` | What to push, to fix and to take off |
+| When are we busy? | `orders_by_weekday_hour`, `weekday_sales`, `google_rating`, `data_notes` | When to staff and to open, and what guests say |
 
-1. **The day** (page 1): headline (`day_kpis`); *revamp:* the day in money (margin, labour cost %,
-   sales per labour hour, with coverage); the last 8 same weekdays; net sales through the day.
+- Growth is read per open day, so that a short month or a closure does not decide it. The month
+  the cafe opened in is no measure for the verdict.
+- `unsold_items` compares with the catalog of the extraction. A report on an old month built from
+  a newer catalog also lists the items added since.
+- `google_rating` reads the optional `config/google_rating.csv` (`date,rating,reviews`, our own
+  business only); without the file the card says what to add and the run goes on.
 
-<!-- t47 revamp, after `sales_through_day`:
-     "Staff against orders by hour": orders per hour as bars and the staff on shift per hour as
-       a line under them, one hour axis, opening hours only. Answers: were we short-handed at the
-       peak, over-staffed in the dead hours. Jibble gives clock-in and clock-out; the count per
-       hour is a head count, not names. Component: staffing_by_hour (new, from the ops mart).
-       Same weekday last week as ticks, as in sales_through_day. -->
-
-2. *Revamp:* staff on shift next to orders per hour, then the payments block as today.
-
-<!-- t47 revamp, page "What moved", after `category_changes`:
-     "What moved margin": the items and categories that moved the gross margin against last
-       week's same weekday, in IDR, like category_changes but on margin, with the effect split
-       into sales (more or fewer units), mix (cheaper or dearer items) and cost (recipe cost
-       changed). Component: margin_changes (new, on the margin views of t33).
-     `net_sales_bridge` becomes a profit bridge: net sales change, then cost of goods, then labour,
-       then what is left (contribution after labour). Keeps the orders/AOV split as its first
-       two bars. -->
-
-3. **What moved** (page 2): categories (`category_changes`); *revamp:* what moved margin; the
-   bridge of net sales (`net_sales_bridge`), *revamp:* extended to a bridge down to what is left
-   after labour; discounts (*revamp:* with the margin the discounts cost).
-
-<!-- t47 revamp, before `data_notes`:
-     "Labour": hours worked, labour cost and labour cost % against last week's same weekday, and
-       the hours of the day by role group (kitchen, floor), never by person. One line each.
-       Component: labour_day (new).
-     `data_notes` gets two kinds of note: margin coverage ("14 of 62 items sold have no recipe,
-       share of sales 6%") and Jibble gaps ("2 shifts without a clock-out, hours estimated"). A
-       day with a gap in the attendance data shows the labour block pale, as a small sample is. -->
-
-4. *Revamp:* a labour block; the data notes, with margin coverage and attendance gaps.
-
-**Things to decide in t47, noted now.** (1) The photo is already at Telegram's limit of 2,560 px
-on its long side (568 × 2,559 for the two pages); more rows in the same photo mean a narrower
-picture and smaller text. The money and labour blocks therefore probably belong on a third page,
-which needs either a page only in the PDF or a second photo in `outputs` (a code change, as
-`outputs.photo` draws one image today). (2) Whether the labour block goes to the managers or only
-to the owners, since labour cost is a different kind of number from sales. (3) Which sections the
-owners reported not reading (t44) are cut to make room.
+**Left out until the data is there** (t47): the day in money (gross margin with its coverage,
+labour cost), staff on shift against orders by hour, what moved the margin, hours by role group
+and never by person.
 
 ## Frontend
 

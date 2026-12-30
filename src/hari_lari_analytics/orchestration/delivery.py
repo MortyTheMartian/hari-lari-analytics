@@ -595,9 +595,15 @@ def _deliver(
     when one fails; the failures are raised together at the end (the ledger has each)."""
     settings, router, log = project(), run.services.router, run.log
     failures: list[tuple[str, BaseException]] = []
+    empty = built.run.empty_text
+    if empty is not None:
+        log.info("deliver.when_empty: the window has no sales, only its text is sent", step="when")
     for index, entry in enumerate(report.spec.deliver.to):
         audiences = [run.settings.to] if run.settings.to else entry.audiences
-        message = message_of(entry, built, links.get(index))
+        if empty is not None:
+            message = Message(text=empty)
+        else:
+            message = message_of(entry, built, links.get(index))
         for endpoint in settings.message_endpoints(audiences):
             if endpoint in done:
                 log.info(

@@ -276,6 +276,7 @@ class MoversOptions(Options):
     # the smallest move worth a sentence, by the metric's format: {pct: 0.05} is 5 pp
     min_abs_delta: dict[Format, float] = {}
     skip: list[str] = SKIP  # members never named: "Custom Amount" is not an item to act on
+    style: Style = "full"  # compact: the amounts as 1.23M
 
 
 def _movers_check(options: MoversOptions, query, shape, registry) -> None:
@@ -292,7 +293,7 @@ def _movers_check(options: MoversOptions, query, shape, registry) -> None:
 )
 def movers(result: Result, options: MoversOptions, ctx: InsightContext) -> list[Finding]:
     """The groups of a breakdown that moved most against the comparison."""
-    pres = present(result)
+    pres = present(result, options.style)
     total = pres.total
     metrics = options.metrics or [m for m in pres.metrics if f"{m}_delta" in pres.columns]
     found = []
@@ -461,6 +462,80 @@ def record(result: Result, options: RecordOptions, ctx: InsightContext) -> list[
     }
     tone: Tone = "neutral" if spec.up_is_good is None else "good"
     return [Finding(values, _cap(0.3 + margin), (m, "record"), tone)]
+
+
+# --- standing ----------------------------------------------------------------------------------
+
+
+class StandingOptions(Options):
+    metric: str | None = None  # default: the first metric of the result
+    min_buckets: int = Field(default=5, ge=3)  # the period itself and the ones it is read against
+    style: Style = "compact"
+
+
+@rule_type(
+    "standing",
+    StandingOptions,
+    shapes=("series",),
+    variables=("metric", "word", "noun", "nouns", "value", "position", "n", "low", "high", "since"),
+    check=_record_check,
+)
+def standing(result: Result, options: StandingOptions, ctx: InsightContext) -> list[Finding]:
+    """Where the latest bucket stands among those before it: strong, normal or weak.
+
+    Strong is above three quarters of the earlier ones, weak below three quarters; everything
+    between is normal, so an ordinary swing is not called news. The range (`low` to `high`) is
+    that of the earlier buckets. A partial last bucket, the bucket the cafe opened in and buckets
+    without trading days do not count; on a series of one weekday (`same_weekday`) the noun is
+    that weekday."""
+    meta = result.meta
+    m = options.metric or next(iter(meta.value_metrics), None)
+    if m is None or m not in result.df or meta.grain is None or meta.window is None:
+        return []
+    pres = present(result, options.style)
+    rows = [r for r in _record_rows(result, pres) if r[m].value is not None]
+    if rows and _bucket(result, rows[-1])[1] > meta.window.current.end:
+        rows = rows[:-1]  # the bucket is not over yet
+    opened = ctx.calendar.first_sale
+    opening = opened is not None and bool(rows) and _bucket(result, rows[0])[0] <= opened
+    if opening and _bucket(result, rows[0])[0] < opened:
+        rows = rows[1:]  # nor is the bucket the cafe opened in, with its few days, a measure
+    if len(rows) < options.min_buckets or rows[-1][m].small:
+        return []
+    latest, before = rows[-1], sorted(rows[:-1], key=lambda r: r[m].value)
+    value, up_is_good = latest[m].value, meta.metrics[m].up_is_good
+    below = sum(r[m].value < value for r in before) / len(before)
+    above = sum(r[m].value > value for r in before) / len(before)
+    rank = 1 + sum(r[m].value > value for r in before)
+    place = 1 + sum(r[m].value < value for r in before)
+    if below >= 0.75:
+        word, tone = "strong", formats.tone(1, up_is_good)
+    elif above >= 0.75:
+        word, tone = "weak", formats.tone(-1, up_is_good)
+    else:
+        word, tone = "normal", "neutral"
+    if rank <= len(rows) / 2:
+        position = "the best" if rank == 1 else f"{formats.ordinal(rank)} best"
+    else:
+        position = "the lowest" if place == 1 else f"{formats.ordinal(place)} lowest"
+    weekdays = {_bucket(result, r)[0].weekday() for r in rows}
+    noun = formats.GRAIN_WORD[meta.grain]
+    if meta.grain == "day" and len(weekdays) == 1:
+        noun = f"{_bucket(result, latest)[0]:%A}"
+    values = {
+        "metric": _metric(result, m),
+        "word": word,
+        "noun": noun,
+        "nouns": f"{noun}s",
+        "value": latest[m].text,
+        "position": position,
+        "n": str(len(rows)),
+        "low": before[0][m].text,
+        "high": before[-1][m].text,
+        "since": "since opening" if opening else f"of the last {len(rows)} {noun}s",
+        "window": _window(result),
+    }
+    return [Finding(values, 1.0, (m, "standing"), tone)]
 
 
 def _record_rows(result: Result, pres: Presentation) -> list[Row]:

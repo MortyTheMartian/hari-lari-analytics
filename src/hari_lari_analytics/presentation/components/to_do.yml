@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: to_do
+title: To do today
+description: >-
+  The jobs the day leaves: the cash that should be in the till, what to reorder (at or below
+  the alert-at quantity) and what to recount (a negative stock), by Moka's stock count at the
+  extraction.
+query: { source: to_do }
+visual: { type: notes_card, column: note, empty: Nothing to do }

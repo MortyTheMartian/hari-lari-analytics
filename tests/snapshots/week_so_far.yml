@@ -1,0 +1,16 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: week_so_far
+params: {}
+facets:
+- key: net_sales
+  label: Net Sales
+  metric: net_sales
+  shape: single
+  csv: |
+    is_total,net_sales,orders,prior_net_sales,net_sales_change,net_sales_delta,prior_orders,orders_change,orders_delta,n_orders,prior_n_orders
+    True,115000,2,98000,0.1734693878,17000,2,0,0,2,2
+- key: orders
+  label: Orders
+  metric: orders
+  same_result_as: net_sales

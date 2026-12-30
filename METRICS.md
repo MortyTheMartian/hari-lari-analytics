@@ -56,6 +56,8 @@ below in SQL. Amounts are whole Indonesian Rupiah (IDR).
 | Contributive AOV | % Category Order Penetration × Category AOV = Net Sales IDR of the category ÷ all orders |
 | First Sale Timestamp | Earliest payment line, excluding fully refunded receipts |
 | Last Sale Timestamp | Latest payment line, excluding fully refunded receipts |
+| Added (dimension) | The day the item was added to the menu, that is put in Moka: the oldest catalog record of the item, also after a rename or when it was created again, or its first sale if that is earlier |
+| First sold (dimension) | The first day the item was sold; long after *Added* it is an old item that sold at last, not a new one |
 
 Orders are distinct counts: they cannot be summed across categories, items or payment types,
 because one receipt can contain several. Always count them from the lines.

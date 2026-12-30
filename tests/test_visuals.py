@@ -73,6 +73,15 @@ def strings(fig) -> list[str]:
 # --- every visual on the fixture ------------------------------------------------------------
 
 CASES = {
+    "banner": """
+query: {model: fct_orders, dimensions: [bucket], metrics: [net_sales], window: L14D, grain: day}
+visual: {type: banner}
+""",
+    "stacked_trend": """
+query: {model: fct_sales_lines, dimensions: [bucket, category_group_level_1],
+        metrics: [net_sales], window: L14D, grain: day, totals: true}
+visual: {type: stacked_trend}
+""",
     "kpi_card": """
 query: {model: fct_sales_lines, metrics: [net_sales, orders, aov], window: L14D, compare: prior}
 facet: {by: metric, layout: grid(1x3)}

@@ -1,0 +1,12 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: basket_moves
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: single
+  csv: |
+    is_total,items_per_order,food_attach_rate,prior_items_per_order,items_per_order_change,items_per_order_delta,prior_food_attach_rate,food_attach_rate_change,food_attach_rate_delta,n_orders,n_drink_orders,prior_n_orders,prior_n_drink_orders
+    True,,,,,,,,,0,0,,

@@ -44,6 +44,8 @@ moka:
       name: varchar
       category.name: varchar
       is_deleted: boolean
+    optional:
+      created_at: timestamp
 
   item_variants:
     columns:

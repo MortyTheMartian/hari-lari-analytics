@@ -10,20 +10,23 @@ git. The only data in this repository is a small made-up sample in `tests/fixtur
 
 ## What it produces
 
-The weekly report (`reports/weekly.yml`) reads the full sales history up to its anchor day and
-writes these files to `data/output/reports/weekly/<anchor>/`:
+Three reports on the same data, each for one reading time (`docs/architecture.md`, "Reports", says
+which question goes where):
 
-- **`weekly_<anchor>.pdf`**: a landscape report made for reading on screen. The cover page shows the full-history totals and a summary card per section. The
-  three sections are _last 14 days_ (by day), _last 6 complete ISO weeks_ (by week) and
-  _last 3 complete months_ (by month), with three pages each: an overview (KPI cards, trend
-  chart with week-over-week or month-over-month growth, key figures), adjusted categories with
-  order penetration, category AOV and the AOV split into contributive AOVs per category (with
-  a total line), and top items, orders by hour of day, payment types and discounts. Every
-  section compares with the equally long period before it.
-- **`weekly_<anchor>_cover.png`**: the cover page as a picture, for sending in a chat.
-- **`weekly_<anchor>.xlsx`**: the cleaned sales lines as an Excel table for your own pivots,
-  plus a sheet describing every column. Customer and staff names are removed.
-- **`weekly_caption.txt`**: the Telegram caption under the cover, with the week's figures.
+- **Daily** (2 to 3 minutes): one phone page as a photo. Was yesterday a normal Tuesday, and what
+  is there to do today?
+- **Weekly** (5 minutes): three phone pages. What changed, on which days, in which categories and
+  items, and what comes next?
+- **Monthly** (5 to 15 minutes): five A4 pages. Where are we heading, what do the categories say,
+  how do guests buy, what does the menu do, when are we busy?
+
+A build writes to `data/output/reports/<report>/<anchor>/`:
+
+- **`<report>_<anchor>.pdf`**: every page.
+- **`<report>_<anchor>_….png`**: the page that is sent in the chat.
+- **`<report>_<anchor>.xlsx`** (weekly, monthly): the cleaned sales lines as an Excel table for
+  your own pivots, plus a sheet describing every column. Customer and staff names are removed.
+- **`<report>_caption.txt`**: the Telegram caption, which opens with the verdict.
 - **`bundle.json`**: every page and result as data, for a frontend (see "Reports" below).
 
 The exact definition of every metric and dimension is in [METRICS.md](METRICS.md).
@@ -130,7 +133,7 @@ API, check the data, build the report, store the files, upload to Google Drive, 
 Telegram); `--scheduled` runs every report with a `schedule` on one extraction. Useful options:
 `--dry-run` (sends nothing), `--to admin` (private run to the admin audience's chat), `--anchor
 YYYY-MM-DD`, `--force`. In the cloud the daily tick runs them: `hari-lari-pipeline tick`
-extracts, builds the warehouse and runs every report due that day (the weekly one on Mondays, the daily one every day),
+extracts, builds the warehouse and runs every report due that day (the weekly one on Mondays, the monthly one on the 1st, the daily one every day),
 in the Cloud Run job `hari-lari-weekly`, started by the Cloud Scheduler job `hari-lari-tick` at
 04:00, 05:00 and 06:00 in Bali (the weekly report goes at 04:00, the daily report at 05:00; the
 later ticks retry what failed). The runbook (`docs/runbook.md`) explains the options, the files
@@ -167,7 +170,7 @@ itemized sales report from Moka POS, any LLM can quickly draft the item_aliases.
 
 The PDF is made for reading on screen, not for printing. These are the choices behind it:
 
-- **Layout.** A4 landscape pages with a light grey background and white rounded cards, one
+- **Layout.** A4 landscape pages (the daily and weekly reports: phone pages) with a light grey background and white rounded cards, one
   card per question (How much did we sell? Which categories? When?). Every page has the same
   header: a page title on the left and pill-shaped chips on the right for the period, its
   dates and the period it is compared with.

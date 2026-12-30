@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: category_groups
+title: Food, drinks and the rest
+description: >-
+  Net sales by category group (config/category_group.csv, level 1): food, drinks, consignment
+  and the open-price entries, with the share, the change against the comparison and the orders
+  that contain the group. Four rows instead of twenty categories, so the noise is out.
+hint: >-
+  By category group{% if meta.compare_ok %} · Δ and bar vs {{ meta.window.compare_label }}{% endif %}
+params: { period: L1W }
+query:
+  model: fct_sales_lines
+  dimensions: [category_group_level_1]
+  metrics: [net_sales, share, orders]
+  window: $period
+  compare: prior
+  totals: true
+  keep_prior_only: true
+visual:
+  type: table
+  columns: [net_sales, share, orders]
+  deltas: { net_sales: delta }
+  delta_bars: [net_sales]
+  bold: [net_sales]
+insights: [group_share]

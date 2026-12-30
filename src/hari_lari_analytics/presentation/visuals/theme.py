@@ -37,8 +37,8 @@ class PageSize:
 
 
 A4 = PageSize(11.69, 8.27, margin=0.035 * 11.69, header=0.145 * 8.27, footer=0.07 * 8.27)
-# one column for a phone screen; two pages stack into one photo within Telegram's 2560 px
-PHONE = PageSize(5.4, 13, margin=0.28, header=1.2, footer=0.4, chips_below=True, fit=True)
+# one column for a phone screen; one page of this height is a photo within Telegram's 2560 px
+PHONE = PageSize(5.4, 17, margin=0.28, header=1.2, footer=0.4, chips_below=True, fit=True)
 PAGE_SIZES: dict[str, PageSize] = {"a4_landscape": A4, "phone": PHONE}
 W, H = A4.w, A4.h
 

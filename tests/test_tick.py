@@ -93,11 +93,13 @@ def test_the_packaged_reports_on_the_tick():
     reports = list(load_reports(load_components()).values())
     ids = lambda found: [r.id for r in found]  # noqa: E731
     assert ids(due_reports(reports, date(2026, 11, 30))) == ["daily", "weekly"]  # a Monday
-    assert ids(due_reports(reports, date(2026, 12, 1))) == ["daily"]  # every other day
-    assert ids(due_reports(reports, date(2026, 12, 1), slot="04:00")) == []  # not before 05:00
+    assert ids(due_reports(reports, date(2026, 12, 1))) == ["daily", "monthly"]  # the 1st
+    assert ids(due_reports(reports, date(2026, 12, 2))) == ["daily"]  # every other day
+    assert ids(due_reports(reports, date(2026, 12, 2), slot="04:00")) == []  # not before 05:00
+    assert ids(due_reports(reports, date(2026, 12, 1), slot="04:00")) == ["monthly"]
     assert ids(due_reports(reports, date(2026, 11, 30), slot="04:00")) == ["weekly"]
     assert ids(due_reports(reports, date(2026, 11, 30), slot="05:00")) == ["daily", "weekly"]
-    assert ids(due_reports(reports, date(2026, 12, 1), slot="06:00")) == ["daily"]  # the retry
+    assert ids(due_reports(reports, date(2026, 12, 2), slot="06:00")) == ["daily"]  # the retry
 
 
 def test_the_packaged_daily_report_runs_every_day_at_five_and_goes_to_the_managers():

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: look_ahead
+title: Look ahead
+description: >-
+  The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and
+  what to reorder for them.
+query: { source: look_ahead }
+visual: { type: notes_card, column: note, max_items: 8 }

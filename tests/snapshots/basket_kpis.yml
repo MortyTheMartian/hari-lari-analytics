@@ -1,0 +1,24 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: basket_kpis
+params: {}
+facets:
+- key: aov
+  label: Avg Order Value
+  metric: aov
+  shape: single
+  csv: |
+    is_total,aov,items_per_order,food_attach_rate,drink_attach_rate,prior_aov,aov_change,aov_delta,prior_items_per_order,items_per_order_change,items_per_order_delta,prior_food_attach_rate,food_attach_rate_change,food_attach_rate_delta,prior_drink_attach_rate,drink_attach_rate_change,drink_attach_rate_delta,n_orders,n_drink_orders,n_food_orders,prior_n_orders,prior_n_drink_orders,prior_n_food_orders
+    True,,,,,,,,,,,,,,,,,0,0,0,,,
+- key: items_per_order
+  label: Items per order
+  metric: items_per_order
+  same_result_as: aov
+- key: food_attach_rate
+  label: Food attach rate
+  metric: food_attach_rate
+  same_result_as: aov
+- key: drink_attach_rate
+  label: Drink attach rate
+  metric: drink_attach_rate
+  same_result_as: aov

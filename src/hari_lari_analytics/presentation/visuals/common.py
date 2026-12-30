@@ -110,9 +110,12 @@ def events_in(result: Result, span: tuple[date, date] | None) -> list[DayEvent]:
     return [e for e in result.meta.events if span[0] <= e.date <= span[1]]
 
 
-def mark_events(ax, area: Area, result: Result, rows: list[Row], xs: list[float]) -> list[str]:
-    """A small triangle under each bucket that holds a holiday, closure or promotion (the most
-    telling kind of its days); returns the kinds drawn, for the legend."""
+def mark_events(
+    ax, area: Area, result: Result, rows: list[Row], xs: list[float], y: float = 0.03
+) -> list[str]:
+    """A small triangle at the foot (`y`, a fraction of the axes) of each bucket that holds a
+    holiday, closure or promotion (the most telling kind of its days); returns the
+    kinds drawn, for the legend."""
     theme = area.theme
     drawn: list[str] = []
     order = {"closure": 0, "holiday": 1, "promotion": 2, "other": 3}
@@ -123,7 +126,7 @@ def mark_events(ax, area: Area, result: Result, rows: list[Row], xs: list[float]
             continue
         ax.plot(
             [x],
-            [0.03],
+            [y],
             marker="^",
             markersize=5,
             color=theme.color(kinds[0]),

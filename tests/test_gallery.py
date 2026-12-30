@@ -26,7 +26,10 @@ from .conftest import FIXTURES
 from .test_report_build import ANCHOR, GENERATED
 from .test_snapshots import SNAPSHOTS
 
-NO_VISUAL = {"lines_export", "net_sales_drivers", "aov_drivers"}  # the last two: insights only
+NO_VISUAL = {  # the export, and the components that only give sentences
+    "lines_export", "net_sales_drivers", "aov_drivers",
+    "basket_moves", "category_group_moves", "category_reach",
+}  # fmt: skip
 
 
 def snapshot_params() -> dict[str, dict]:

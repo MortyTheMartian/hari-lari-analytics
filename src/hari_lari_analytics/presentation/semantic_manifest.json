@@ -272,6 +272,8 @@
         "category_group_level_1",
         "category_group_level_2",
         "adjusted_item",
+        "item_added_date",
+        "item_first_sale_date",
         "adjusted_item_variant",
         "category",
         "item",
@@ -1342,12 +1344,18 @@
       "sort": {
         "by": "net_sales",
         "desc": true
+      },
+      "labels": {
+        "food": "Food",
+        "drink": "Drinks",
+        "consignment": "Consignment",
+        "unmapped": "Open price & other"
       }
     },
     {
       "id": "category_group_level_2",
       "label": "Category subgroup",
-      "description": null,
+      "description": "Meal, Snack, Add-on, Specialty (coffee and matcha), Fresh, Tea, ... inside a category group (config/category_group.csv); empty for open-price entries",
       "grain": "item",
       "models": [
         "fct_sales_lines"
@@ -1357,7 +1365,7 @@
         "by": "net_sales",
         "desc": true
       },
-      "null_label": "No subgroup"
+      "null_label": "Open price & other"
     },
     {
       "id": "adjusted_item",
@@ -1372,6 +1380,34 @@
       "sort": {
         "by": "net_sales",
         "desc": true
+      }
+    },
+    {
+      "id": "item_added_date",
+      "label": "Added",
+      "description": "The day the adjusted item was added to the menu: put in Moka (its oldest catalog record, also after a rename or when it was created again), or its first sale if that is earlier. Read it next to `item_first_sale_date`: a first sale long after it is an old item that sold at last, not a new one",
+      "grain": "item",
+      "models": [
+        "fct_sales_lines"
+      ],
+      "domain": "none",
+      "sort": {
+        "by": "value",
+        "desc": false
+      }
+    },
+    {
+      "id": "item_first_sale_date",
+      "label": "First sold",
+      "description": "The first day the adjusted item was sold, for the new items (`new_items`)",
+      "grain": "item",
+      "models": [
+        "fct_sales_lines"
+      ],
+      "domain": "none",
+      "sort": {
+        "by": "value",
+        "desc": false
       }
     },
     {
@@ -1748,6 +1784,17 @@
       "produces": null
     },
     {
+      "name": "first_sold",
+      "description": "Keep the new items: those whose first sale lies in the window, or in its last `days` days (28 for \"new in the last four weeks\", also when the window is one week).",
+      "options": [
+        "days"
+      ],
+      "shapes": [
+        "rows"
+      ],
+      "produces": null
+    },
+    {
       "name": "growth_vs_previous",
       "description": "Add `<metric>_growth`: each bucket over the one before it, per group, as a ratio; for a share or rate (format pct) the difference instead, shown in percentage points.",
       "options": [
@@ -1850,9 +1897,39 @@
         "series"
       ],
       "produces": null
+    },
+    {
+      "name": "usual_level",
+      "description": "Compare each day with its usual level: the average of the same weekday in the weeks before it (`weeks`, default 4), so a Saturday is read against Saturdays and one odd day of last week does not decide the verdict.",
+      "options": [
+        "weeks"
+      ],
+      "shapes": [
+        "series"
+      ],
+      "produces": null
     }
   ],
   "visuals": [
+    {
+      "name": "banner",
+      "description": "The verdict of a page: the component's best sentence large on a coloured card, the next one small under it. Green for good, orange for bad, dark for a normal period.",
+      "options": [
+        "card",
+        "empty"
+      ],
+      "accepts": [
+        "single",
+        "rows",
+        "series",
+        "matrix",
+        "decomposition"
+      ],
+      "min_size": [
+        0.25,
+        0.06
+      ]
+    },
     {
       "name": "bar_trend",
       "description": "Bars of one metric along time (or along a dimension), with the prior period as ticks, the change against the previous bucket, an optional second metric as a line and the calendar events marked.",
@@ -1864,7 +1941,8 @@
         "labels",
         "line",
         "metric",
-        "prior"
+        "prior",
+        "prior_label"
       ],
       "accepts": [
         "series",
@@ -2013,6 +2091,23 @@
       ]
     },
     {
+      "name": "stacked_trend",
+      "description": "Bars along time split into the parts of a second dimension (the category groups), with the total and its change against the previous bucket above each bar.",
+      "options": [
+        "events",
+        "growth",
+        "labels",
+        "metric"
+      ],
+      "accepts": [
+        "series"
+      ],
+      "min_size": [
+        0.25,
+        0.25
+      ]
+    },
+    {
       "name": "summary_card",
       "description": "A period card: the window, its comparison, up to three metrics with their change and a sparkline.",
       "options": [
@@ -2042,6 +2137,7 @@
         "orientation",
         "prior",
         "rank",
+        "style",
         "total"
       ],
       "accepts": [
@@ -2270,6 +2366,85 @@
       },
       "weight": 1.0,
       "compares": true
+    },
+    {
+      "name": "verdict",
+      "type": "standing",
+      "description": "Where the latest bucket stands among those before it: strong, normal or weak.",
+      "options": {},
+      "weight": 2.0,
+      "compares": false
+    },
+    {
+      "name": "group_share",
+      "type": "movers",
+      "description": "The groups of a breakdown that moved most against the comparison.",
+      "options": {
+        "metrics": [
+          "share"
+        ],
+        "top": 2,
+        "min_abs_delta": {
+          "pct": 0.02
+        }
+      },
+      "weight": 1.0,
+      "compares": true
+    },
+    {
+      "name": "group_sales",
+      "type": "movers",
+      "description": "The groups of a breakdown that moved most against the comparison.",
+      "options": {
+        "metrics": [
+          "net_sales"
+        ],
+        "top": 2,
+        "style": "compact",
+        "min_abs_delta": {
+          "idr": 250000
+        }
+      },
+      "weight": 1.0,
+      "compares": true
+    },
+    {
+      "name": "food_attach_moved",
+      "type": "total_change",
+      "description": "The total row of a metric moved by at least `min_abs_delta` against the comparison.",
+      "options": {
+        "metric": "food_attach_rate",
+        "min_abs_delta": 0.03
+      },
+      "weight": 1.0,
+      "compares": true
+    },
+    {
+      "name": "category_reach",
+      "type": "movers",
+      "description": "The groups of a breakdown that moved most against the comparison.",
+      "options": {
+        "metrics": [
+          "penetration"
+        ],
+        "top": 2,
+        "min_abs_delta": {
+          "pct": 0.03
+        }
+      },
+      "weight": 1.0,
+      "compares": true
+    },
+    {
+      "name": "basket_moved",
+      "type": "total_change",
+      "description": "The total row of a metric moved by at least `min_abs_delta` against the comparison.",
+      "options": {
+        "metric": "items_per_order",
+        "min_abs_delta": 0.05
+      },
+      "weight": 1.0,
+      "compares": true
     }
   ],
   "components": [
@@ -2362,6 +2537,91 @@
       ]
     },
     {
+      "id": "basket_kpis",
+      "title": "The basket",
+      "description": "How much and what an order holds: the average order value, the items per order, the share of the orders with a drink that also have food, and the share of the orders with food that also have a drink (food and drink by config/category_group.csv).",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_orders",
+        "metrics": [
+          "aov",
+          "items_per_order",
+          "food_attach_rate",
+          "drink_attach_rate"
+        ],
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [],
+      "facet": {
+        "by": "metric",
+        "layout": "grid(1x4)"
+      },
+      "visual": "kpi_card",
+      "insights": []
+    },
+    {
+      "id": "basket_moves",
+      "title": "What moved in the basket",
+      "description": "Insight-only (rules, no visual): the food attach rate and the items per order moved against the period before. A card names it with `insights_from`.",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_orders",
+        "metrics": [
+          "items_per_order",
+          "food_attach_rate"
+        ],
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": null,
+      "insights": [
+        "food_attach_moved",
+        "basket_moved"
+      ]
+    },
+    {
+      "id": "basket_sizes",
+      "title": "How many items does an order hold?",
+      "description": "The share of the orders with one, two, three, four and five or more items, with the period before as ticks.",
+      "hint": "Share of orders by number of items{% if meta.compare_ok %} · line = {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_orders",
+        "dimensions": [
+          "basket_size"
+        ],
+        "metrics": [
+          "penetration"
+        ],
+        "where": {
+          "counts_as_order": true
+        },
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
+    },
+    {
       "id": "category_changes",
       "title": "Categories",
       "description": "One row per adjusted category, largest first: its net sales, the change against the comparison as a number and as a bar around zero, and the items sold; the categories sold only in the comparison are kept, and the total closes the table.",
@@ -2431,6 +2691,99 @@
       ]
     },
     {
+      "id": "category_group_moves",
+      "title": "What moved between the category groups",
+      "description": "Insight-only (rules, no visual): the category groups (food, drinks, consignment) whose part of net sales or whose net sales moved against the period before.",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "category_group_level_1"
+        ],
+        "metrics": [
+          "net_sales",
+          "share"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "totals": true
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": null,
+      "insights": [
+        "group_share",
+        "group_sales"
+      ]
+    },
+    {
+      "id": "category_group_trend",
+      "title": "Net sales by {{ meta.grain }} and category group",
+      "description": "Net sales per bucket split into food, drinks, consignment and open-price entries, with the total and its change against the bucket before: whether the cafe grows, and through what. The open-price entries have a colour of their own, since one large one can make a week.",
+      "hint": "IDR · ▲▼ against the {{ meta.grain }} before",
+      "note": null,
+      "params": {
+        "period": "L8W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket",
+          "category_group_level_1"
+        ],
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "$period",
+        "compare": "none",
+        "totals": true
+      },
+      "transforms": [
+        "growth_vs_previous"
+      ],
+      "facet": null,
+      "visual": "stacked_trend",
+      "insights": []
+    },
+    {
+      "id": "category_groups",
+      "title": "Food, drinks and the rest",
+      "description": "Net sales by category group (config/category_group.csv, level 1): food, drinks, consignment and the open-price entries, with the share, the change against the comparison and the orders that contain the group. Four rows instead of twenty categories, so the noise is out.",
+      "hint": "By category group{% if meta.compare_ok %} · Δ and bar vs {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "category_group_level_1"
+        ],
+        "metrics": [
+          "net_sales",
+          "share",
+          "orders"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "totals": true,
+        "keep_prior_only": true
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "table",
+      "insights": [
+        "group_share"
+      ]
+    },
+    {
       "id": "category_penetration",
       "title": "Order penetration",
       "description": "The share of orders that contain each adjusted category, highest first, with the prior period as a hollow dot.",
@@ -2457,6 +2810,69 @@
       "facet": null,
       "visual": "dot_plot",
       "insights": []
+    },
+    {
+      "id": "category_reach",
+      "title": "Which categories reach more orders",
+      "description": "Insight-only (rules, no visual): the categories in clearly more or fewer of the orders than in the period before, and those whose slice of the average order moved and why.",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "adjusted_category"
+        ],
+        "metrics": [
+          "net_sales",
+          "penetration",
+          "category_aov",
+          "contributive_aov"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "totals": true
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": null,
+      "insights": [
+        "category_reach",
+        "category_slices"
+      ]
+    },
+    {
+      "id": "category_subgroups",
+      "title": "Subgroups",
+      "description": "Net sales by category subgroup (config/category_group.csv, level 2): meals, coffee and matcha, fresh juices, snacks, ... with the change against the comparison and the share of net sales.",
+      "hint": "Level 2 of the category groups{% if meta.compare_ok %} · Δ vs {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "category_group_level_2"
+        ],
+        "metrics": [
+          "net_sales",
+          "share"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "keep_prior_only": true
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "table",
+      "insights": [
+        "group_share"
+      ]
     },
     {
       "id": "data_notes",
@@ -2502,6 +2918,35 @@
       },
       "visual": "kpi_card",
       "insights": []
+    },
+    {
+      "id": "day_verdict",
+      "title": "The verdict",
+      "description": "Where the day stands among the last eight of its weekday, in one sentence (strong, normal or weak, with the range), and what moved net sales against the same weekday last week. A day differs by a third from the week before as a rule, so the headline is the standing.",
+      "hint": null,
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "grain": "day",
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "L56D",
+        "compare": "none"
+      },
+      "transforms": [
+        "same_weekday"
+      ],
+      "facet": null,
+      "visual": "banner",
+      "insights": [
+        "verdict"
+      ]
     },
     {
       "id": "discount_codes",
@@ -2586,6 +3031,34 @@
       "insights": []
     },
     {
+      "id": "google_rating",
+      "title": "What do guests say?",
+      "description": "Our own rating on Google and the number of ratings, at the end of the period against the latest download before it (config/google_rating.csv, optional). No competitors.",
+      "hint": "{% if meta.empty %}No download yet: add config/google_rating.csv (date, rating, reviews){% else %}Our own rating on Google{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "source": "google_rating",
+        "options": {
+          "window": "$period"
+        }
+      },
+      "transforms": [],
+      "facet": {
+        "by": "metric",
+        "values": [
+          "google_rating",
+          "google_reviews"
+        ],
+        "layout": "row"
+      },
+      "visual": "kpi_card",
+      "insights": []
+    },
+    {
       "id": "key_figures",
       "title": "Key figures",
       "description": "The period's figures against the prior period: net sales, orders, AOV, items sold, gross sales, discounts, refunds, and the first and last sale.",
@@ -2653,6 +3126,85 @@
       "insights": []
     },
     {
+      "id": "look_ahead",
+      "title": "Look ahead",
+      "description": "The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and what to reorder for them.",
+      "hint": null,
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "source": "look_ahead"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "notes_card",
+      "insights": []
+    },
+    {
+      "id": "losing_ground",
+      "title": "What is losing ground?",
+      "description": "The items whose net sales fell most against the period before, the largest fall first; an item that is no longer sold is in the list with zero.",
+      "hint": "Largest fall in net sales{% if meta.compare_ok %} vs {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "adjusted_item"
+        ],
+        "metrics": [
+          "net_sales",
+          "items_sold"
+        ],
+        "where": {
+          "category_group_level_1": [
+            "food",
+            "drink",
+            "consignment"
+          ]
+        },
+        "window": "$period",
+        "compare": "prior",
+        "keep_prior_only": true
+      },
+      "transforms": [
+        "sort_limit"
+      ],
+      "facet": null,
+      "visual": "table",
+      "insights": []
+    },
+    {
+      "id": "month_verdict",
+      "title": "The verdict",
+      "description": "Where the last complete month stands among the months since opening (at most twelve), by net sales per trading day so that a short month or a closure does not decide it, and what moved net sales against the month before.",
+      "hint": null,
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "metrics": [
+          "net_sales_per_trading_day"
+        ],
+        "window": "L12M",
+        "compare": "none"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "banner",
+      "insights": [
+        "verdict"
+      ]
+    },
+    {
       "id": "net_sales_bridge",
       "title": "What moved net sales",
       "description": "The change of net sales against the comparison, split exactly into the effect of the orders and of the AOV (net sales = orders × AOV, LMDI), as a waterfall. No sentences: the bars say it, and the key figures carry the same split as text.",
@@ -2703,6 +3255,39 @@
       "insights": [
         "net_sales_drivers"
       ]
+    },
+    {
+      "id": "new_items",
+      "title": "Are the new items landing?",
+      "description": "The items first sold in the last four weeks of the period: when they were added to the menu, when they first sold, the items sold and the net sales in the period, and the change in items sold against the period before. An item added long before its first sale is not new.",
+      "hint": "First sold in the last 4 weeks · Added = put on the menu{% if meta.compare_ok %} · Δ items vs {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "adjusted_item",
+          "item_added_date",
+          "item_first_sale_date"
+        ],
+        "metrics": [
+          "items_sold",
+          "net_sales"
+        ],
+        "window": "$period",
+        "compare": "prior",
+        "keep_prior_only": true
+      },
+      "transforms": [
+        "first_sold",
+        "sort_limit"
+      ],
+      "facet": null,
+      "visual": "table",
+      "insights": []
     },
     {
       "id": "orders_by_hour",
@@ -2768,6 +3353,28 @@
       "insights": []
     },
     {
+      "id": "page_findings",
+      "title": "What stands out",
+      "description": "The findings of the page: the best sentences of its charts and tables, ranked by the size of the change.",
+      "hint": null,
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "$period"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "insights",
+      "insights": []
+    },
+    {
       "id": "payment_types",
       "title": "Payment types",
       "description": "The share of net sales per payment type, with the orders and net sales of each; beyond four types the smallest are grouped as \"Other\".",
@@ -2805,7 +3412,7 @@
     {
       "id": "period_kpis",
       "title": "Key figures",
-      "description": "The four KPI cards of a period's overview: net sales, orders, average order value and items sold, each with its change, the prior value and a sparkline (by day for a daily window, by 7-day block otherwise).",
+      "description": "The four KPI cards of a period's overview: net sales, orders, average order value and items sold, each with its change, the prior value and a sparkline by day.",
       "hint": null,
       "note": null,
       "params": {
@@ -2817,7 +3424,7 @@
         "dimensions": [
           "bucket"
         ],
-        "grain": "spark",
+        "grain": "day",
         "metrics": [
           "net_sales",
           "orders",
@@ -2871,6 +3478,33 @@
         "layout": "row"
       },
       "visual": "summary_card",
+      "insights": []
+    },
+    {
+      "id": "sales_per_open_day",
+      "title": "Are we growing?",
+      "description": "Net sales per trading day of each month with the change against the month before, and the orders as a line below: comparable months, whatever their length.",
+      "hint": "Net sales per open day, IDR, orders below · ▲▼ against the {{ meta.grain }} before",
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "metrics": [
+          "net_sales_per_trading_day",
+          "orders"
+        ],
+        "window": "L4M",
+        "compare": "none"
+      },
+      "transforms": [
+        "growth_vs_previous"
+      ],
+      "facet": null,
+      "visual": "bar_trend",
       "insights": []
     },
     {
@@ -3040,6 +3674,22 @@
       "insights": []
     },
     {
+      "id": "to_do",
+      "title": "To do today",
+      "description": "The jobs the day leaves: the cash that should be in the till, what to reorder (at or below the alert-at quantity) and what to recount (a negative stock), by Moka's stock count at the extraction.",
+      "hint": null,
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "source": "to_do"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "notes_card",
+      "insights": []
+    },
+    {
       "id": "top_items",
       "title": "Top 15 items",
       "description": "The 15 item-variants with the most net sales in the period, with their category, items sold and share of all net sales.",
@@ -3076,6 +3726,27 @@
       ]
     },
     {
+      "id": "unsold_items",
+      "title": "On the menu, not sold",
+      "description": "The items of today's menu without a single sale in the period, by category, most first: what to promote or take off. The menu is that of the extraction.",
+      "hint": "Items of today's menu without a sale in the period, by category",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "source": "unsold_items",
+        "options": {
+          "window": "$period"
+        }
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "notes_card",
+      "insights": []
+    },
+    {
       "id": "week_kpis",
       "title": "The week",
       "description": "Net sales, orders and average order value of the 7 days ending on the anchor (the week, when the anchor is a Sunday) against the 7 days before: the lines of the weekly caption.",
@@ -3099,6 +3770,114 @@
         "layout": "row"
       },
       "visual": "kpi_card",
+      "insights": []
+    },
+    {
+      "id": "week_so_far",
+      "title": "The week so far",
+      "description": "Net sales and orders from the first day of the week to the anchor, against the same weekdays of the week before: steadier than a single day.",
+      "hint": "{{ meta.window.current.label }}{% if meta.compare_ok %} · vs the same days last week{% endif %}",
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "metrics": [
+          "net_sales",
+          "orders"
+        ],
+        "window": "WTD",
+        "compare": "prior"
+      },
+      "transforms": [],
+      "facet": {
+        "by": "metric",
+        "layout": "grid(1x2)"
+      },
+      "visual": "kpi_card",
+      "insights": []
+    },
+    {
+      "id": "week_verdict",
+      "title": "The verdict",
+      "description": "Where the last complete week stands among the last eight, in one sentence, and what moved net sales against the week before (orders or the average order).",
+      "hint": null,
+      "note": null,
+      "params": {},
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "L8W",
+        "compare": "none"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "banner",
+      "insights": [
+        "verdict"
+      ]
+    },
+    {
+      "id": "weekday_levels",
+      "title": "Which days were strong or weak?",
+      "description": "Net sales per day of the week, each with the average of the same weekday in the four weeks before as a tick.",
+      "hint": "Net sales in IDR · line = average of the same weekday in the 4 weeks before",
+      "note": null,
+      "params": {
+        "period": "L1W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "bucket"
+        ],
+        "grain": "day",
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "$period",
+        "compare": "none"
+      },
+      "transforms": [
+        "usual_level"
+      ],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
+    },
+    {
+      "id": "weekday_sales",
+      "title": "Which weekdays carry the month?",
+      "description": "Net sales per trading day on each weekday, with the period before as ticks.",
+      "hint": "Average net sales per open day, IDR{% if meta.compare_ok %} · line = {{ meta.window.compare_label }}{% endif %}",
+      "note": null,
+      "params": {
+        "period": "L1M"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_orders",
+        "dimensions": [
+          "weekday"
+        ],
+        "metrics": [
+          "net_sales"
+        ],
+        "window": "$period",
+        "compare": "prior"
+      },
+      "transforms": [
+        "per_trading_day"
+      ],
+      "facet": null,
+      "visual": "bar_trend",
       "insights": []
     }
   ],
@@ -3134,7 +3913,7 @@
     {
       "id": "daily",
       "title": "Daily report",
-      "description": "The daily report (plan t46): the day before against the same weekday a week earlier, on two phone pages, one column each, sent one under the other as one photo. The day: the key figures, the day among the last eight same weekdays, the running total by hour and the payments. What moved: the categories, the orders and AOV behind net sales, the discounts and the data notes.",
+      "description": "The daily report (plan t46), an eye glancer of two to three minutes on one phone page, sent as a photo: the verdict (where the day stands among its last eight same weekdays), the key figures, those eight days, the running total by hour, food against drinks, the week so far and what to do today. What needs more than one day to mean something (the categories, the items, the discounts) is in the weekly and monthly reports.",
       "params": {
         "period": "L1D"
       },
@@ -3146,8 +3925,7 @@
         "pdf": true,
         "png": [],
         "photo": [
-          "day",
-          "moved"
+          "day"
         ],
         "text": [
           "daily_caption"
@@ -3159,20 +3937,93 @@
           "id": "day",
           "title": "{{ anchor.strftime('%A %d %b %Y') }}",
           "components": [
+            "category_groups",
             "day_kpis",
-            "payment_types",
+            "day_verdict",
             "sales_through_day",
-            "same_weekday_sales"
+            "same_weekday_sales",
+            "to_do",
+            "week_so_far"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monthly",
+      "title": "Monthly report",
+      "description": "The monthly report, five to fifteen minutes, as an A4 PDF of five pages, one question each: where are we heading, what do the categories say, how do guests buy, what does the menu do and when are we busy. The last complete month against the month before, with a list of findings on the pages about the categories, the baskets and the menu. Sent to the owners on the first day of the month at 04:00.",
+      "params": {
+        "period": "L1M"
+      },
+      "schedule": {
+        "cron": "0 4 1 * *",
+        "enabled": true
+      },
+      "outputs": {
+        "pdf": true,
+        "png": [
+          "heading"
+        ],
+        "photo": [],
+        "text": [
+          "monthly_caption"
+        ],
+        "xlsx": [
+          "lines_export"
+        ]
+      },
+      "pages": [
+        {
+          "id": "heading",
+          "title": "Where are we heading?",
+          "components": [
+            "category_group_trend",
+            "month_verdict",
+            "period_kpis",
+            "sales_per_open_day"
           ]
         },
         {
-          "id": "moved",
-          "title": "What moved",
+          "id": "categories",
+          "title": "What do the categories say?",
           "components": [
             "category_changes",
-            "data_notes",
+            "category_group_trend",
+            "category_penetration",
+            "category_subgroups",
+            "page_findings"
+          ]
+        },
+        {
+          "id": "baskets",
+          "title": "How do guests buy?",
+          "components": [
+            "aov_basket_bridge",
+            "basket_kpis",
+            "basket_sizes",
             "discount_codes",
-            "net_sales_bridge"
+            "page_findings"
+          ]
+        },
+        {
+          "id": "menu",
+          "title": "What does the menu do?",
+          "components": [
+            "losing_ground",
+            "new_items",
+            "page_findings",
+            "top_items",
+            "unsold_items"
+          ]
+        },
+        {
+          "id": "hours",
+          "title": "When are we busy?",
+          "components": [
+            "data_notes",
+            "google_rating",
+            "orders_by_weekday_hour",
+            "weekday_sales"
           ]
         }
       ]
@@ -3208,19 +4059,21 @@
     },
     {
       "id": "weekly",
-      "title": "Sales report",
-      "description": "The weekly sales report: the cover with the full history and the three periods, then per period (14 days, 6 weeks, 3 months) the overview, the categories and the items, hours and payments. Sent to the owners every Monday at 04:00 for the week that ended on Sunday.",
-      "params": {},
+      "title": "Weekly report",
+      "description": "The weekly report, at most five minutes, as a phone scroll: the last complete week against the week before and against the last eight. The first page is also the photo: the verdict, the key figures, eight weeks by category group, the days against their usual level and the category groups. The second page is what sold (the categories, the top items, the new items), the third the discounts and the week ahead. Sent to the owners every Monday at 04:00 for the week that ended on Sunday.",
+      "params": {
+        "period": "L1W"
+      },
       "schedule": {
         "cron": "0 4 * * 1",
         "enabled": true
       },
       "outputs": {
         "pdf": true,
-        "png": [
-          "cover"
+        "png": [],
+        "photo": [
+          "week"
         ],
-        "photo": [],
         "text": [
           "weekly_caption"
         ],
@@ -3230,40 +4083,32 @@
       },
       "pages": [
         {
-          "id": "cover",
-          "title": "Sales report",
+          "id": "week",
+          "title": "How was the week?",
+          "components": [
+            "category_group_trend",
+            "category_groups",
+            "period_kpis",
+            "week_verdict",
+            "weekday_levels"
+          ]
+        },
+        {
+          "id": "menu",
+          "title": "What sold?",
+          "components": [
+            "category_changes",
+            "new_items",
+            "top_items"
+          ]
+        },
+        {
+          "id": "next",
+          "title": "Discounts, and what is next",
           "components": [
             "data_notes",
-            "full_history_amounts",
-            "full_history_kpis",
-            "last_sale",
-            "period_summaries"
-          ]
-        },
-        {
-          "id": "overview",
-          "title": "Overview",
-          "components": [
-            "key_figures",
-            "period_kpis",
-            "sales_trend"
-          ]
-        },
-        {
-          "id": "categories",
-          "title": "Categories",
-          "components": [
-            "category_contributive_aov"
-          ]
-        },
-        {
-          "id": "details",
-          "title": "Items, hours & payments",
-          "components": [
             "discount_codes",
-            "orders_by_hour",
-            "payment_types",
-            "top_items"
+            "look_ahead"
           ]
         }
       ]

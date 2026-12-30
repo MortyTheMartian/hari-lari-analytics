@@ -1,12 +1,14 @@
-"""Transforms over time: `per_trading_day`, `growth_vs_previous`, `same_weekday` and
-`running_total`."""
+"""Transforms over time: `per_trading_day`, `growth_vs_previous`, `same_weekday`, `usual_level`,
+`running_total` and `first_sold`."""
 
 from __future__ import annotations
 
 import dataclasses
+from datetime import timedelta
 
 import numpy as np
 import pandas as pd
+from pydantic import Field
 
 from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.analysis.transforms import (
@@ -20,7 +22,7 @@ from hari_lari_analytics.analysis.transforms import (
     time_dimension,
     transform,
 )
-from hari_lari_analytics.analysis.windows import Grain
+from hari_lari_analytics.analysis.windows import Grain, ResolvedWindow, Window
 from hari_lari_analytics.semantic.registry import Metric, Registry
 
 
@@ -188,6 +190,106 @@ def same_weekday(result: Result, options: NoOptions, ctx: TransformContext) -> R
     ordinals = {b.ordinal for b in buckets}
     prior = tuple(b for b in meta.prior_buckets if b.ordinal in ordinals)
     return result.replace(df, buckets=buckets, prior_buckets=prior)
+
+
+# --- usual_level --------------------------------------------------------------------------------
+
+
+class UsualLevelOptions(Options):
+    weeks: int = Field(default=4, ge=2, le=12)  # how many of the same weekday before make "usual"
+
+
+def _usual_requires(options: UsualLevelOptions, registry: Registry) -> Requirements:
+    return Requirements(buckets_before=7 * options.weeks)
+
+
+@transform("usual_level", UsualLevelOptions, shapes=("series",), requires=_usual_requires)
+def usual_level(result: Result, options: UsualLevelOptions, ctx: TransformContext) -> Result:
+    """Compare each day with its usual level: the average of the same weekday in the weeks before
+    it (`weeks`, default 4), so a Saturday is read against Saturdays and one odd day of last week
+    does not decide the verdict.
+
+    It needs a daily series without a comparison of its own. Days without sales do not count, and
+    a day with fewer than two such days before it has no usual level. Only the summing metrics get
+    one; the days before the window and the total rows are dropped."""
+    meta, df = result.meta, result.df.copy()
+    time = time_dimension(result)
+    if time is None or meta.grain != "day" or meta.window is None:
+        raise TransformError(
+            f"transform usual_level: needs a daily series, not grain {meta.grain or 'none'}"
+        )
+    if meta.has_comparison:
+        raise TransformError("transform usual_level: set `compare: none`, it brings its own")
+    if len(dimension_columns(result)) > 1:
+        raise TransformError("transform usual_level: needs one row per day, without a breakdown")
+    df = df[df[time].notna() & ~df["is_total"].astype(bool)].reset_index(drop=True)
+    days = pd.to_datetime(df[time])
+    traded = df["trading_days"].fillna(0).gt(0) if "trading_days" in df else df[time].notna()
+    chosen = [m for m, spec in meta.value_metrics.items() if _is_sum(spec)]
+    for m in chosen:
+        by_day = dict(zip(days[traded], df.loc[traded, m].astype(float), strict=True))
+        before = [
+            [
+                by_day[d - pd.Timedelta(weeks=k)]
+                for k in range(1, options.weeks + 1)
+                if d - pd.Timedelta(weeks=k) in by_day
+            ]
+            for d in days
+        ]
+        prior = pd.Series([np.mean(b) if len(b) > 1 else np.nan for b in before], dtype=float)
+        df[f"prior_{m}"] = prior
+        df[f"{m}_change"] = df[m] / prior.where(lambda s: s != 0) - 1
+        df[f"{m}_delta"] = df[m] - prior
+    if "in_window" in df:
+        df = df[df["in_window"].astype(bool)].drop(columns="in_window").reset_index(drop=True)
+    now = meta.window.current
+    start = now.start - timedelta(weeks=options.weeks)
+    end = now.start - timedelta(days=1)
+    counted = ctx.calendar.trading_days(start, end) if ctx.calendar else 0
+    title = f"The {options.weeks} weeks before"
+    window = ResolvedWindow(
+        key=meta.window.key,
+        current=now,
+        compare="prior",
+        comparison=Window(start, end, "day", title, counted),
+        compare_ok=any(df[f"prior_{m}"].notna().any() for m in chosen),
+        compare_label="its usual level",
+    )
+    buckets = tuple(b for b in meta.buckets if b.ordinal >= 0)
+    return result.replace(df, window=window, buckets=buckets)
+
+
+# --- first_sold ---------------------------------------------------------------------------------
+
+FIRST_SALE = "item_first_sale_date"
+
+
+class FirstSoldOptions(Options):
+    # new: first sold in the last `days` days of the window; default: in the window
+    days: int | None = Field(default=None, ge=1)
+
+
+def _first_sold_requires(options: FirstSoldOptions, registry: Registry) -> Requirements:
+    return Requirements(dimensions=(FIRST_SALE,))
+
+
+@transform("first_sold", FirstSoldOptions, shapes=("rows",), requires=_first_sold_requires)
+def first_sold(result: Result, options: FirstSoldOptions, ctx: TransformContext) -> Result:
+    """Keep the new items: those whose first sale lies in the window, or in its last `days` days
+    (28 for "new in the last four weeks", also when the window is one week).
+
+    The query groups by `item_first_sale_date`. Total and `Other` rows are dropped, since they
+    hold more than the new items."""
+    window = result.meta.window
+    if window is None:
+        raise TransformError("transform first_sold: the query has no window")
+    end = window.current.end
+    start = window.current.start
+    if options.days is not None:
+        start = end - timedelta(days=options.days - 1)
+    first = pd.to_datetime(result.df[FIRST_SALE])
+    new = first.between(pd.Timestamp(start), pd.Timestamp(end)).to_numpy()
+    return result.replace(result.df[new].reset_index(drop=True))
 
 
 # --- running_total ------------------------------------------------------------------------------

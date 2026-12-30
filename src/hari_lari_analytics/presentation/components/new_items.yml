@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: new_items
+title: Are the new items landing?
+description: >-
+  The items first sold in the last four weeks of the period: when they were added to the menu,
+  when they first sold, the items sold and the net sales in the period, and the change in items
+  sold against the period before. An item added long before its first sale is not new.
+hint: First sold in the last 4 weeks · Added = put on the menu{% if meta.compare_ok %} · Δ items vs {{ meta.window.compare_label }}{% endif %}
+params: { period: L1W }
+query:
+  model: fct_sales_lines
+  dimensions: [adjusted_item, item_added_date, item_first_sale_date]
+  metrics: [items_sold, net_sales]
+  window: $period
+  compare: prior
+  keep_prior_only: true
+transforms:
+  - first_sold: { days: 28 }
+  - sort_limit: { by: net_sales, n: 8 }
+visual: { type: table, deltas: { items_sold: delta }, bold: [net_sales] }
