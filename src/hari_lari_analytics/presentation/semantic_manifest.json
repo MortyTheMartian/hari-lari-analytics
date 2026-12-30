@@ -2027,6 +2027,7 @@
         "card",
         "metric",
         "prior",
+        "prior_label",
         "sparkline",
         "style"
       ],
@@ -2980,6 +2981,123 @@
         "discount_rate_total",
         "discount_cost"
       ]
+    },
+    {
+      "id": "event_days",
+      "title": "The event against each comparable day",
+      "description": "Net sales and orders in the hours of the event on every day it is compared with, and on the day itself, so one odd day in the average can be seen.",
+      "hint": "Total net sales in the same hours, IDR, orders below · the event highlighted",
+      "note": null,
+      "params": {
+        "hours": "17-21",
+        "recurring": false,
+        "weeks": 4,
+        "exclude": []
+      },
+      "unbound": [],
+      "query": {
+        "source": "event_days",
+        "options": {
+          "hours": "$hours",
+          "recurring": "$recurring",
+          "weeks": "$weeks",
+          "exclude": "$exclude"
+        }
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
+    },
+    {
+      "id": "event_hours",
+      "title": "Hour by hour",
+      "description": "Net sales in each hour of an event, against the average of the comparable days.",
+      "hint": "Total net sales by hour of the day, IDR",
+      "note": null,
+      "params": {
+        "hours": "17-21",
+        "recurring": false,
+        "weeks": 4,
+        "exclude": []
+      },
+      "unbound": [],
+      "query": {
+        "source": "event_hours",
+        "options": {
+          "hours": "$hours",
+          "recurring": "$recurring",
+          "weeks": "$weeks",
+          "exclude": "$exclude"
+        }
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "bar_trend",
+      "insights": []
+    },
+    {
+      "id": "event_kpis",
+      "title": "{{ meta.window.current.title }}",
+      "description": "Net sales during an event, in total and for drinks, food and the rest, each against the average of comparable days in the same hours. The three parts add up to the total.",
+      "hint": "Net sales{% if meta.compare_ok %} · usual = {{ meta.window.compare_label }}, same hours{% else %} · no comparable days{% endif %}",
+      "note": null,
+      "params": {
+        "hours": "17-21",
+        "recurring": false,
+        "weeks": 4,
+        "exclude": []
+      },
+      "unbound": [],
+      "query": {
+        "source": "event_totals",
+        "options": {
+          "hours": "$hours",
+          "recurring": "$recurring",
+          "weeks": "$weeks",
+          "exclude": "$exclude"
+        }
+      },
+      "transforms": [],
+      "facet": {
+        "by": "metric",
+        "values": [
+          "net_sales",
+          "drink_sales",
+          "food_sales",
+          "other_sales"
+        ],
+        "layout": "grid(2x2)"
+      },
+      "visual": "kpi_card",
+      "insights": []
+    },
+    {
+      "id": "event_notes",
+      "title": "How to read this",
+      "description": "What an event added in money, whether the whole day gained too, the days it is compared with and the days left out (closed, or with an event of their own).",
+      "hint": null,
+      "note": null,
+      "params": {
+        "hours": "17-21",
+        "recurring": false,
+        "weeks": 4,
+        "exclude": []
+      },
+      "unbound": [],
+      "query": {
+        "source": "event_notes",
+        "options": {
+          "hours": "$hours",
+          "recurring": "$recurring",
+          "weeks": "$weeks",
+          "exclude": "$exclude"
+        }
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "notes_card",
+      "insights": []
     },
     {
       "id": "full_history_amounts",
@@ -3944,6 +4062,42 @@
             "same_weekday_sales",
             "to_do",
             "week_so_far"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event",
+      "title": "Event report",
+      "description": "One page about one event: total, drink and food revenue in its hours against a comparable period. A one-off event is compared with the same weekday of the weeks before, a recurring one with the weekdays next to it. Built by hand with `hari-lari-report event`, which fills in the parameters and sends it to the admin chat; it has no schedule.",
+      "params": {
+        "event_name": "Event",
+        "hours": "17-21",
+        "recurring": false,
+        "weeks": 4,
+        "exclude": []
+      },
+      "schedule": null,
+      "outputs": {
+        "pdf": true,
+        "png": [
+          "event"
+        ],
+        "photo": [],
+        "text": [
+          "event_caption"
+        ],
+        "xlsx": []
+      },
+      "pages": [
+        {
+          "id": "event",
+          "title": "{{ event_name }}",
+          "components": [
+            "event_days",
+            "event_hours",
+            "event_kpis",
+            "event_notes"
           ]
         }
       ]

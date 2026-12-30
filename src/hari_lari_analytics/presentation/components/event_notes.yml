@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: event_notes
+title: How to read this
+description: >-
+  What an event added in money, whether the whole day gained too, the days it is compared with
+  and the days left out (closed, or with an event of their own).
+params: { hours: 17-21, recurring: false, weeks: 4, exclude: [] }
+query:
+  source: event_notes
+  options: { hours: $hours, recurring: $recurring, weeks: $weeks, exclude: $exclude }
+visual: { type: notes_card, column: note }

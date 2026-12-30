@@ -6,6 +6,9 @@ hari-lari-report run --report weekly [--anchor YYYY-MM-DD] [--dry-run] [--to adm
 hari-lari-report run --scheduled [--dry-run]
 hari-lari-report build --report weekly [--warehouse <date|path>] [--anchor YYYY-MM-DD]
                        [--out DIR] [--strict]
+hari-lari-report event --event-name "Quiz Night" --date YYYY-MM-DD --hours 17-21 [--recurring]
+                       [--weeks 4] [--exclude YYYY-MM-DD] [--warehouse <date|path>] [--out DIR]
+                       [--no-send]
 hari-lari-report gallery [--warehouse <date|path>] [--anchor YYYY-MM-DD] [--out DIR] [--no-png]
 hari-lari-report validate
 hari-lari-report schedules [--json]
@@ -18,8 +21,9 @@ extraction. `build` opens a stored warehouse read-only (default: `warehouse/late
 the data root; `hari-lari-warehouse build` writes it), runs the report and writes its
 outputs (PDF, PNG pages, text, workbook, JSON bundle) to
 `data/output/reports/<report>/<anchor>/`; it never sends anything. `--strict` fails when a text
-runs over its slot. `gallery` draws every component with a visual on the warehouse, one page
-each, to
+runs over its slot. `event` builds the one-page report of an event the same way and sends it to
+the audience of `reports/event.yml` (the admin chat); `--no-send` only builds it. `gallery`
+draws every component with a visual on the warehouse, one page each, to
 `data/output/gallery/` (plan 8.7). `validate` loads every component and report as strictly as a
 build would and checks the three JSON Schemas; `schedules` lists the reports with a schedule, as
 `deploy/` reads them. `--reports` and `--components` before the command point at other folders.
@@ -31,6 +35,7 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TextIO
@@ -44,7 +49,7 @@ from hari_lari_analytics.orchestration import delivery
 from hari_lari_analytics.presentation import components as components_module
 from hari_lari_analytics.presentation import gallery
 from hari_lari_analytics.presentation import reports as reports_module
-from hari_lari_analytics.presentation.builder import build_report
+from hari_lari_analytics.presentation.builder import BuildResult, build_report
 from hari_lari_analytics.presentation.components import Component, ComponentError, components_dir
 from hari_lari_analytics.presentation.outputs import bundle_schema
 from hari_lari_analytics.presentation.reports import (
@@ -54,6 +59,7 @@ from hari_lari_analytics.presentation.reports import (
     expand,
     load_report,
     reports_dir,
+    slug,
 )
 from hari_lari_analytics.presentation.visuals.theme import DEFAULT_THEME
 from hari_lari_analytics.sources.moka.run import DEFAULT_SINCE
@@ -91,6 +97,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     build.add_argument("--strict", action="store_true", help="fail when a text runs over its slot")
 
+    add_event_parser(commands)
+
     gallery = commands.add_parser(
         "gallery", help="draw every component on one run, one page each (a visual check)"
     )
@@ -122,6 +130,46 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--check", action="store_true", help="only check that the files are up to date"
     )
     return parser.parse_args(argv)
+
+
+def add_event_parser(commands) -> None:
+    event = commands.add_parser(
+        "event",
+        help="build the one-page report of one event against a comparable period and send it to "
+        "the admin chat on Telegram",
+    )
+    event.add_argument("--event-name", required=True, help="the title of the page")
+    event.add_argument(
+        "--date", required=True, type=date.fromisoformat, metavar="YYYY-MM-DD",
+        help="the day of the event",
+    )  # fmt: skip
+    event.add_argument(
+        "--hours", required=True, metavar="FROM-TO",
+        help="the hours of the event, such as 17-21 or 17:30-21:00 (the end is not included)",
+    )  # fmt: skip
+    event.add_argument(
+        "--recurring", action="store_true",
+        help="a weekly event: compare with the weekdays next to it (the day before and the day "
+        "after) instead of the same weekday, which holds the event too",
+    )  # fmt: skip
+    event.add_argument(
+        "--weeks", type=int, default=4, help="how many weeks back to compare with (default: 4)"
+    )
+    event.add_argument(
+        "--exclude", type=date.fromisoformat, action="append", default=[], metavar="YYYY-MM-DD",
+        help="a day to leave out of the comparison, such as another event (repeatable)",
+    )  # fmt: skip
+    event.add_argument("--warehouse", help=WAREHOUSE_HELP)
+    event.add_argument("--data-root", help=DATA_ROOT_HELP)
+    event.add_argument(
+        "--out", type=Path, help=f"the output folder (default: {DEFAULT_OUT}/event/<date>_<name>)"
+    )
+    event.add_argument(
+        "--strict", action="store_true",
+        help="fail when a text runs over its slot, and send nothing",
+    )  # fmt: skip
+    event.add_argument("--no-send", action="store_true", help="only build the files")
+    event.add_argument("--gcp-project", default=os.environ.get("GCP_PROJECT"))
 
 
 def add_run_parser(commands) -> None:
@@ -180,21 +228,17 @@ def add_job_options(parser: argparse.ArgumentParser) -> None:
 # --- run ------------------------------------------------------------------------------------------
 
 
-def run_services(args: argparse.Namespace, log) -> delivery.Services:
-    """The Moka extraction and the router of the endpoints (Telegram, Drive), from secrets and
-    options. Nothing is built before it is used, so a dry run needs no credential."""
+def make_router(gcp_project: str | None, drive_folder_id: str | None = None):
+    """The router of the endpoints (Telegram, Drive), from secrets and options. Nothing is built
+    before it is used, so a dry run needs no credential."""
     from hari_lari_analytics.core.project import Endpoint
     from hari_lari_analytics.distribution import settings as secrets
     from hari_lari_analytics.distribution.drive import DriveSink, drive_session
     from hari_lari_analytics.distribution.router import Router
     from hari_lari_analytics.distribution.telegram import TelegramChannel, TelegramClient
-    from hari_lari_analytics.sources.moka.cli import make_store
-    from hari_lari_analytics.sources.moka.client import MokaClient
-    from hari_lari_analytics.sources.moka.run import run_extraction
-    from hari_lari_analytics.sources.moka.tokens import TokenManager
 
     def get(spec: tuple[str, str]) -> str:
-        return secrets.get_secret(spec, args.gcp_project)
+        return secrets.get_secret(spec, gcp_project)
 
     def telegram() -> TelegramChannel:
         return TelegramChannel(TelegramClient(get(secrets.BOT_TOKEN)))
@@ -212,8 +256,18 @@ def run_services(args: argparse.Namespace, log) -> delivery.Services:
         """A chat id comes from the secret (a variable in the job); a folder id is a plain
         variable, or the option."""
         if endpoint.kind == "drive":
-            return args.drive_folder_id or os.environ.get(endpoint.env) or None
+            return drive_folder_id or os.environ.get(endpoint.env) or None
         return get((endpoint.env, endpoint.secret))
+
+    return Router({"telegram": telegram}, {"drive": drive}, address)
+
+
+def run_services(args: argparse.Namespace, log) -> delivery.Services:
+    """The Moka extraction and the router of a run, from its options."""
+    from hari_lari_analytics.sources.moka.cli import make_store
+    from hari_lari_analytics.sources.moka.client import MokaClient
+    from hari_lari_analytics.sources.moka.run import run_extraction
+    from hari_lari_analytics.sources.moka.tokens import TokenManager
 
     def extract(out: str):
         try:
@@ -225,7 +279,7 @@ def run_services(args: argparse.Namespace, log) -> delivery.Services:
             client, out, since=args.since, log=lambda m: log.info(m, step="extract")
         )
 
-    router = Router({"telegram": telegram}, {"drive": drive}, address)
+    router = make_router(args.gcp_project, args.drive_folder_id)
     return delivery.Services(extract=extract, router=router)
 
 
@@ -290,14 +344,76 @@ def cmd_build(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
         target = args.out or DEFAULT_OUT / report.id / f"{ctx.calendar.anchor:%Y-%m-%d}"
         result = build_report(report, ctx, target)
+    return print_result(result, args.strict, out, err)
+
+
+def print_result(result: BuildResult, strict: bool, out: TextIO, err: TextIO) -> int:
     for path in result.files:
         print(path, file=out)
     for found in result.overflows:
         print(f"Warning: {found.describe()}", file=err)
-    if result.overflows and args.strict:
+    if result.overflows and strict:
         print(f"Error: {len(result.overflows)} text(s) run over their slots", file=err)
         return 1
     return 0
+
+
+# --- event ----------------------------------------------------------------------------------------
+
+
+def cmd_event(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """The report `event` with its parameters from the options, anchored on the event's day, and
+    sent to its audience (the admin chat) unless `--no-send`."""
+    name = args.event_name.strip()
+    if not name:
+        raise ReportError("--event-name is empty")
+    report = find_report("event", load_components(args.components), args.reports)
+    params = {
+        **report.spec.params,
+        "event_name": name,
+        "hours": args.hours,
+        "recurring": args.recurring,
+        "weeks": args.weeks,
+        "exclude": [d.isoformat() for d in args.exclude],
+    }
+    report = replace(report, spec=report.spec.model_copy(update={"params": params}))
+    expand(report, args.date)  # wrong hours or weeks fail before the warehouse is opened
+    with read_warehouse(make_store(data_root(args.data_root)), args.warehouse, args.date) as db:
+        ctx = QueryContext.create(db.con, run=db.run, checks=db.checks)
+        if args.date not in ctx.calendar.trading_dates:
+            last = max(ctx.calendar.trading_dates, default=None)
+            until = f"the last day with sales up to then is {last}" if last else "it has no sales"
+            raise ReportError(
+                f"no sales on {args.date} in warehouse {db.run.name}: {until}. For newer sales run "
+                "`hari-lari-extract run` and `hari-lari-warehouse build` first"
+            )
+        target = args.out or DEFAULT_OUT / report.id / f"{args.date}_{slug(name)}"
+        result = build_report(report, ctx, target)
+    code = print_result(result, args.strict, out, err)
+    if code == 0 and not args.no_send:
+        send_event(report, result, args.gcp_project, out)
+    return code
+
+
+def send_event(report: Report, built: BuildResult, gcp_project: str | None, out: TextIO) -> None:
+    """Send the messages of `deliver.to`. An event is sent each time the command runs: it has no
+    sent-marker and no ledger record."""
+    from hari_lari_analytics.distribution.notices import scrub
+    from hari_lari_analytics.sources.moka.cli import load_env
+
+    load_env()
+    router = make_router(gcp_project)
+    for entry in report.spec.deliver.to:
+        message = delivery.message_of(entry, built, None)
+        for endpoint in project().message_endpoints(entry.audiences):
+            try:
+                router.send(endpoint, message)
+            except Exception as error:  # noqa: BLE001 - the files are built: say so
+                raise ReportError(
+                    f"the report is built, but was not sent to {endpoint}: {scrub(str(error))}"
+                ) from None
+            kind = router.endpoint(endpoint).kind
+            print(f"Sent to the {endpoint} chat ({kind})", file=out)
 
 
 # --- gallery --------------------------------------------------------------------------------------
@@ -461,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_run(args)
         if args.command == "build":
             return cmd_build(args, out, err)
+        if args.command == "event":
+            return cmd_event(args, out, err)
         if args.command == "gallery":
             return cmd_gallery(args, out, err)
         if args.command == "validate":

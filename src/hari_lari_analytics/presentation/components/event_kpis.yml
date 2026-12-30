@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: event_kpis
+title: "{{ meta.window.current.title }}"
+description: >-
+  Net sales during an event, in total and for drinks, food and the rest, each against the
+  average of comparable days in the same hours. The three parts add up to the total.
+hint: >-
+  Net sales{% if meta.compare_ok %} · usual = {{ meta.window.compare_label }}, same hours{% else %} · no comparable days{% endif %}
+params: { hours: 17-21, recurring: false, weeks: 4, exclude: [] }
+query:
+  source: event_totals
+  options: { hours: $hours, recurring: $recurring, weeks: $weeks, exclude: $exclude }
+facet:
+  by: metric
+  values: [net_sales, drink_sales, food_sales, other_sales]
+  layout: grid(2x2)
+visual: { type: kpi_card, card: false, prior_label: usual }

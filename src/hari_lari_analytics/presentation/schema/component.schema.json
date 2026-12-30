@@ -727,6 +727,10 @@
             {
               "type": "string",
               "enum": [
+                "event_days",
+                "event_hours",
+                "event_notes",
+                "event_totals",
                 "google_rating",
                 "lines_export",
                 "look_ahead",
@@ -2322,6 +2326,20 @@
                       "default": true,
                       "title": "Prior",
                       "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "prior_label": {
+                  "anyOf": [
+                    {
+                      "default": "prior",
+                      "title": "Prior Label",
+                      "type": "string"
                     },
                     {
                       "type": "string",

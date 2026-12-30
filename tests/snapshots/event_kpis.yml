@@ -1,0 +1,24 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: event_kpis
+params: {}
+facets:
+- key: net_sales
+  label: Total
+  metric: net_sales
+  shape: single
+  csv: |
+    net_sales,prior_net_sales,net_sales_change,net_sales_delta,drink_sales,prior_drink_sales,drink_sales_change,drink_sales_delta,food_sales,prior_food_sales,food_sales_change,food_sales_delta,other_sales,prior_other_sales,other_sales_change,other_sales_delta,orders,prior_orders,orders_change,orders_delta
+    0,,,,0,,,,0,,,,0,,,,0,,,
+- key: drink_sales
+  label: Drinks
+  metric: drink_sales
+  same_result_as: net_sales
+- key: food_sales
+  label: Food
+  metric: food_sales
+  same_result_as: net_sales
+- key: other_sales
+  label: Other
+  metric: other_sales
+  same_result_as: net_sales

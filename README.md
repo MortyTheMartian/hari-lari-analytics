@@ -107,6 +107,29 @@ against it. `semantic_manifest.json` is the catalogue of the semantic layer (lik
 manifest); CI fails when it or the JSON Schemas are out of date (`uv run hari-lari-report schema`
 and `uv run hari-lari-component manifest` rewrite them).
 
+### Event report
+
+One phone page (PDF and PNG) about one event: total, drink and food revenue in its hours against
+a comparable period. You run it when you need it; it has no schedule. It reads the stored
+warehouse, so refresh that first when the event is newer than your last refresh:
+
+```bash
+uv run hari-lari-extract run && uv run hari-lari-warehouse build    # today's data
+uv run hari-lari-report event --event-name "Christmas Eve Party" --date 2026-12-24 --hours 18-23
+uv run hari-lari-report event --event-name "Monday Run Club" --date 2026-12-28 --hours 17-20 --recurring
+```
+
+- A **one-off** event is compared with the average of the same weekday over the last 4 weeks.
+- A **recurring** (weekly) event is in each of those weekdays, so `--recurring` compares it with
+  the weekdays next to it (for a Monday the Sundays and Tuesdays) over the last 4 weeks.
+- Both use the same hours. Closed days and days in `calendar_events.csv` are left out; an open day
+  without sales in those hours counts as 0. The page names the days used and left out, and any day
+  that looks like an event of its own; `--exclude YYYY-MM-DD` leaves one out. `--weeks` changes the 4.
+
+The files go to `data/output/reports/event/<date>_<name>/`. The page and the PDF are then sent to
+the `admin` chat on Telegram (your private chat, not the group), each time you run it; the bot
+token and the chat id come from Secret Manager through `gcloud`. `--no-send` only builds the files.
+
 ### Adding a metric, component, transform, visual or report
 
 A new component is usually a YAML file in `src/hari_lari_analytics/presentation/components/`; a
