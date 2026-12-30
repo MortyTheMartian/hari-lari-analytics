@@ -99,6 +99,7 @@ def execute(spec: Query | SourceQuery, ctx: QueryContext) -> Result:
 
 
 from hari_lari_analytics.analysis.queries import (  # noqa: E402, F401
+    events,
     google_rating,
     lines_export,
     notes,

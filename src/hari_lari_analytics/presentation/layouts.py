@@ -291,7 +291,13 @@ def draw_chrome(
     page.text(
         f.left, down(kicker_y), kicker.upper(), role="kicker", color="accent", weight="semibold"
     )
-    page.text(f.left, down(title_y), title, role="page_title", weight="bold")
+    heading = page.text(f.left, down(title_y), title, role="page_title", weight="bold")
+    if size.chips_below:  # a long title, such as the name of an event, shrinks to the page
+        width = (
+            heading.get_window_extent(FigureCanvasAgg(fig).get_renderer()).width / fig.bbox.width
+        )
+        if width > f.right - f.left:
+            heading.set_fontsize(heading.get_fontsize() * (f.right - f.left) / width)
     if size.chips_below:
         base.chips(fig, theme.palette, list(chips), (f.left + 0.06 / size.w, down(chips_y)), "left")
     else:

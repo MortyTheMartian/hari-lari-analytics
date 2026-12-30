@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: event_days
+title: The event against each comparable day
+description: >-
+  Net sales and orders in the hours of the event on every day it is compared with, and on the
+  day itself, so one odd day in the average can be seen.
+hint: Total net sales in the same hours, IDR, orders below · the event highlighted
+params: { hours: 17-21, recurring: false, weeks: 4, exclude: [] }
+query:
+  source: event_days
+  options: { hours: $hours, recurring: $recurring, weeks: $weeks, exclude: $exclude }
+visual:
+  type: bar_trend
+  metric: net_sales
+  line: orders
+  highlight: { last: true }
+  growth: false
+  prior_label: usual (average)

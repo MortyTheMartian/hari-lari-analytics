@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: event_hours
+title: Hour by hour
+description: Net sales in each hour of an event, against the average of the comparable days.
+hint: Total net sales by hour of the day, IDR
+params: { hours: 17-21, recurring: false, weeks: 4, exclude: [] }
+query:
+  source: event_hours
+  options: { hours: $hours, recurring: $recurring, weeks: $weeks, exclude: $exclude }
+visual: { type: bar_trend, metric: net_sales, growth: false, prior_label: usual (average) }

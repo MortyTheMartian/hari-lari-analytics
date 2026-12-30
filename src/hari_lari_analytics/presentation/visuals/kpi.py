@@ -68,6 +68,7 @@ def _comparison_cell(result: Result, row: Row, metric: str):
 class KpiCardOptions(Options):
     metric: str | None = None  # default: the facet's metric, else the first of the query
     prior: bool = True  # the change and the prior value, when the query compares
+    prior_label: str = "prior"  # what the card calls the prior value
     sparkline: bool = True  # on a series: the buckets of the window
     style: Style = "headline"
     card: bool = True  # draw the card behind it
@@ -131,7 +132,8 @@ def kpi_card(area: Area, result: Result, options: KpiCardOptions, ctx: DrawConte
             )
             prior = row.cells.get(f"prior_{metric}")
             if prior is not None:
-                text = f"prior {formats.value_text(prior.value, spec.format, 'compact')}"
+                shown = formats.value_text(prior.value, spec.format, "compact")
+                text = f"{options.prior_label} {shown}"
                 last = base.after(area.fig, last, text, gap=8, fontsize=body, color=muted)
             if cell.small:
                 base.after(area.fig, last, n_label(cell.n), gap=8, fontsize=body, color=muted)

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../schema/report.schema.json
+id: event
+title: Event report
+description: >-
+  One page about one event: total, drink and food revenue in its hours against a comparable
+  period. A one-off event is compared with the same weekday of the weeks before, a recurring one
+  with the weekdays next to it. Built by hand with `hari-lari-report event`, which fills in the
+  parameters and sends it to the admin chat; it has no schedule.
+kicker: Hari Lari Cafe · Event report
+footer: Hari Lari Cafe · Moka POS sales
+params: { event_name: Event, hours: 17-21, recurring: false, weeks: 4, exclude: [] }
+page: phone
+outputs: { pdf: true, png: [event], text: [event_caption] }
+text_blocks:
+  event_caption:
+    - text: "{{ event_name }}\n{{ anchor.strftime('%A') }} {{ anchor | days_ending(1) }}, {{ hours }}"
+    - component: event_notes
+deliver:
+  to:
+    - { audience: admin, image: event, documents: [pdf], text: event_caption }
+pages:
+  - id: event
+    title: "{{ event_name }}"
+    grid: { columns: 12, rows: [1.8, 2.6, 2.1, 1.8] }  # inches, roughly
+    slots:
+      - { component: event_kpis, row: 1, col: 1, card: true }
+      - { component: event_days, row: 2, col: 1 }
+      - { component: event_hours, row: 3, col: 1 }
+      - { component: event_notes, row: 4, col: 1 }
