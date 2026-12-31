@@ -16,7 +16,12 @@ RUN uv sync --frozen --no-dev --extra gcp --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev --extra gcp
 
-ENV PATH="/app/.venv/bin:$PATH"
+ENV PATH="/app/.venv/bin:$PATH" \
+    HARI_LARI_DBT_CACHE=/app/dbt-cache \
+    DBT_SEND_ANONYMOUS_USAGE_STATS=false
+
+# The compiled dbt models, so that no run has to compile them
+RUN hari-lari-warehouse compile
 
 # The image tag (deploy/release.sh), recorded in the landing manifests and the run ledger
 ARG RELEASE=""

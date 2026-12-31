@@ -1,0 +1,7 @@
+hari_lari:
+  target: build
+  outputs:
+    build:
+      type: duckdb
+      path: "{{ env_var('HARI_LARI_WAREHOUSE') }}"
+      threads: 1

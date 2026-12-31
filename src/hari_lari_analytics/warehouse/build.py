@@ -36,23 +36,23 @@ from hari_lari_analytics.core.landing import (
 )
 from hari_lari_analytics.core.project import Project, project
 from hari_lari_analytics.core.store import Store, make_store
+from hari_lari_analytics.warehouse import dbt_engine
 from hari_lari_analytics.warehouse.checks import (
     Check,
     CheckReport,
     CheckResult,
     DataCheckError,
     check,
-    run_checks,
 )
 from hari_lari_analytics.warehouse.db import (
     SEED_FILES,
     SEED_SOURCES,
     RunDb,
     Seeds,
-    build_on_inputs,
-    connect,
     source_names,
     source_tables,
+    write_context,
+    write_inputs,
 )
 from hari_lari_analytics.warehouse.inputs import ApiRun, InputError
 from hari_lari_analytics.warehouse.model_specs import default_models
@@ -155,12 +155,11 @@ def build_warehouse(
             seeds = Seeds.from_dir(config_dir)
             hashes = file_hashes(config_dir)
         db_path = folder / DB_FILE
-        con = connect(
-            tables, seeds, anchor, settings,
-            extracted_at=main.started_at.replace(tzinfo=None), database=str(db_path),
-        )  # fmt: skip
+        with duckdb.connect(str(db_path)) as con:
+            write_inputs(con, tables, seeds)
+            write_context(con, anchor, settings, main.started_at.replace(tzinfo=None))
         del tables
-        report = run_checks(con)
+        report = dbt_engine.build_file(db_path)
         landed = {
             source: LandedRun(
                 run_date=m.run_date,
@@ -170,12 +169,11 @@ def build_warehouse(
             )  # fmt: skip
             for source, m in manifests.items()
         }
-        _store_context(con, manifests, landed, report)
         if report.errors:
-            con.close()
             raise DataCheckError(report)
-        marts = _write_marts(con, folder / "marts")
-        con.close()
+        with duckdb.connect(str(db_path)) as con:
+            _store_context(con, manifests, landed, report)
+            marts = _write_marts(con, folder / "marts")
         key = warehouse_key(run_date)
         info = BuildInfo(
             date=run_date,
@@ -355,7 +353,8 @@ def open_warehouse(
     for name in inputs:
         memory.execute(f"create table {name} as select * from stored.{name}")
     memory.execute("detach stored")
-    build_on_inputs(memory, anchor or stored_anchor, settings, extracted_at)
+    write_context(memory, anchor or stored_anchor, settings, extracted_at)
+    dbt_engine.build_in_memory(memory)
     return RunDb(run, memory, check(memory))
 
 

@@ -23,7 +23,7 @@ agreed on 25 Nov 2026 (plan task 7A.9), D15 to D19 on the same day (plan tasks 8
 | D5 | Explaining changes | agreed: a KPI tree in `kpi_tree.yml` and a `decompose` transform with log-mean (LMDI) attribution | in force |
 | D6 | Outputs | agreed: PDF, PNG, Telegram text and XLSX from one report; the Telegram caption becomes a report output and replaces `deliver/caption.py` at the cut-over | in force |
 | D7 | Sample size | agreed: a default rule of 30 orders per row or period, overridable per metric; rows below it are greyed out with their `n`, and insights skip them | in force |
-| D8 | Build or adopt | agreed: own framework, with dbt's model layers and MetricFlow's metric kinds as concepts only; no dbt installation; models stay plain SQL run by DuckDB in-process | for the warehouse, replaced by D21 if the spike says go (D24); the rest stays our own |
+| D8 | Build or adopt | agreed: own framework, with dbt's model layers and MetricFlow's metric kinds as concepts only; no dbt installation; models stay plain SQL run by DuckDB in-process | for the warehouse, replaced by D21 and D24 (dbt); the rest stays our own |
 | D9 | Acceptance of the port | agreed: parity of each ported component's numbers with `report_data.Section`; no pixel diff, so the drawing may improve | done (the port closed in 9.7b) |
 | D10 | Joining category groups | agreed: by adjusted category name; `category_id` in `config/category_group.csv` is informational, because Moka reuses category ids | in force |
 | D11 | Meaning of a report or page filter | agreed: two keys, `where` and `focus`, with their query meaning; a filter replaces the component's own on the same dimension, and a slot can opt out | in force |
@@ -39,7 +39,7 @@ agreed on 25 Nov 2026 (plan task 7A.9), D15 to D19 on the same day (plan tasks 8
 ## The platform (from D20)
 
 D20 to D23 were agreed on 26 Nov 2026 with the platform plan, which continues the go-live plan.
-D24 is reserved for the dbt spike. D25 was agreed on 27 Nov 2026 with
+D24 was decided on 31 Dec 2026 after the dbt spike. D25 was agreed on 27 Nov 2026 with
 [architecture.md](architecture.md) (plan task t3), D26 to D31 the same day (phase B, t10), D32
 to D34 on 30 Nov 2026 (phase C, t20).
 
@@ -55,7 +55,7 @@ to D34 on 30 Nov 2026 (phase C, t20).
   sources that are due, build the warehouse, then run the reports that are due. A report's
   `schedule` says on which days it is due, the tick says when.
 - **D23. Jibble is the first new source**, because it unlocks labour cost % and sales per labour
-  hour, which no Moka data can.
+  hour, which no Moka data can. Replaced by D37.
 - **D25. Insight rules, facets and the semantic manifest belong to `presentation`, not
   `analysis`.** Insight sentences are made of display strings (D16), a facet repeats a component
   inside a slot, and the manifest lists components and reports; in `analysis` each would import
@@ -128,6 +128,38 @@ Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
   time. More reports can be loaded onto the same tick the same way; a new job is only needed for
   something that must start outside the tick's times.
 
+### Second source (D37)
+
+- **D37 (31 Dec 2026, the owner). Google Business Profile is the second source, not Jibble**
+  (replaces D23; Jibble waits for the paid plan, t24). Only our own profile: our reviews come from
+  the Business Profile Reviews API instead of the `review-intel` scraper, and competitor analysis
+  stays a one-off outside the regular reports. So no Places API. The dbt spike (D24) follows the
+  selection of the tables.
+
 ### Open
 
-- **D24.** dbt-duckdb go or no-go, decided by the owner after the spike (t26).
+- **Storage of Google content (t49).** The Business Profile API policy allows stored content for
+  at most 30 days and not "manipulated or aggregated"
+  (https://developers.google.com/my-business/content/policies), while D26 keeps landing tables and
+  reports for good. To settle before the extractor lands anything.
+- **D24. The warehouse moves to dbt-duckdb: go**, decided by the owner on 31 Dec 2026, because
+  more sources follow (D37) and every model written before the move would have to be ported later.
+  Spike t26 on branch `dbt-spike`, move t27 on branch `dbt-migrate`; docs/components.md,
+  "Models", describes the result.
+  - **Same results.** On the 15 golden cases and the real runs of 22 Nov and 30 Dec, all 18 models
+    have the same columns, types and rows as on the old engine and the 47 checks the same results,
+    built by dbt and in memory. The bundles of the weekly, monthly, daily and stock reports, and of
+    a weekly report with another anchor, differ only in the build time.
+  - **Cost.** Run of 30 Dec on one CPU, as in the Cloud Run job: the build takes about 16 s instead
+    of 2 s. At the Jakarta price that is about $0.01 a month before the free tier. Peak memory with
+    the monthly report in the same process: 578 MB of 1 GB. The Python environment of the image
+    grows from about 540 to 810 MB.
+  - **Two ways to run one SQL.** Only the stored warehouse is built by dbt. Reports with another
+    anchor and the tests run the SQL dbt compiled in memory, as fast as before.
+  - **No Python function.** `title_case` is a macro in SQL now. dbt v2 does not run Python functions
+    registered by a plugin (https://github.com/dbt-labs/dbt/issues/14521), and this was our only
+    one. We stay on v1 (`<2`) until v2 is tried.
+  - **What stays Python:** the typed `raw_` tables with their optional columns, the validation of
+    the config files and `run_context`. The config files are dbt sources, not dbt seeds: they are
+    private, live in the bucket and are validated row by row first.
+  - **Dependencies.** dbt holds protobuf at 6 and python-dateutil at 2.9.

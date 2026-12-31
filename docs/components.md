@@ -57,7 +57,7 @@ old PDF.
 | --- | --- | --- | --- |
 | **Model** | A DuckDB view over the Parquet tables of one extraction run or over a seed | SQL | `fct_orders` |
 | **Seed** | A hand-maintained CSV in `config/`, loaded as a table | CSV | `seed_calendar_events` |
-| **Check** | A data test that fails the build | `checks.yml` | receipts are unique in `fct_orders` |
+| **Check** | A data test that fails the build | `dbt/models/models.yml` | receipts are unique in `fct_orders` |
 | **Metric** | A named aggregate with format, direction, additivity and sample-size rule | `metrics.yml` | `net_sales`, `drink_orders`, `food_attach_rate` |
 | **Dimension** | A named column to group or filter by, with its grain | `dimensions.yml` | `adjusted_category`, `weekday`, `has_food` |
 | **KPI tree** | Identities between metrics | `kpi_tree.yml` | net sales = orders × AOV |
@@ -118,8 +118,8 @@ tables are read with the existing `load_run` (local folder or `gs://`) and copie
 back from Parquet without any columns, and a column that is NULL on every row has no type. The
 run tables and their columns are declared in `warehouse/sources.yml` (plan 9.2), so a new Moka
 table (`item_variants` for the stock) is one entry there and a `stg_` model, without Python; a
-model that reads a `raw_` table not in `sources.yml` (or a `seed_` that is not a seed, or a model
-that does not exist) fails the build with its name. A missing optional table (`required: false`:
+model reads a table with dbt's `source()` (declared in `dbt/models/sources.yml`) or `ref()`, and a
+name that is not declared fails the compile with the name of the model. A missing optional table (`required: false`:
 discounts, modifiers, refunds, item variants) becomes an empty view; a missing required table or
 column fails the build. `run_context` holds the anchor (default: the day of the last payment),
 which the models end on, and `extracted_at`, the run's extraction time from its manifest (local
@@ -141,13 +141,16 @@ src/hari_lari_analytics/
   sources/moka/       # the Moka extractor: client, tokens, fetch, tables, checks
   warehouse/
     inputs.py         # read an extraction run and validate the config CSVs (the seeds)
-    db.py             # open DuckDB, load seeds, build the models in layer order
-    model_specs.py    # load and validate models.yml
-    checks.py         # run checks.yml; a broken check fails the build
+    db.py             # write the typed raw_ and seed_ tables; the in-memory build
+    dbt_engine.py     # run dbt on a file, or its compiled SQL in memory
+    model_specs.py    # read and validate the meta of models.yml
+    checks.py         # the results of the dbt tests; a failing one fails the build
     sources.yml       # the run tables and their columns
-    models.yml        # description, primary key, time column, ... of every model
-    checks.yml
-    models/           # the SQL, one file per model
+    dbt/              # the dbt project
+      models/         # the SQL in staging/, intermediate/ and marts/; sources.yml; models.yml
+                      # (description, primary key, time column, ... and tests of every model)
+      macros/         # title_case, week_start and our own kinds of test
+      tests/          # tests that are a query of their own
   semantic/
     registry.py       # load and validate metrics.yml, dimensions.yml, kpi_tree.yml
     metrics.yml
@@ -261,16 +264,33 @@ with another `min_n` calls `load_registry(settings=...)`.
 
 ## Models
 
-Models are plain SQL files, one `create or replace view <name> as ...` each, with no templating.
-A model may read from its own or a lower layer (seeds, then `stg_`, `int_`, `dim_`, `fct_`);
-`db.py` reads each model's select with DuckDB's own parser (`json_serialize_sql`, which only
-parses: nothing has to exist yet), so the references are the tables the syntax tree reads, not
-the names that appear in the text: a name in a comment or a string is not a dependency, and a CTE
-is not a table. It refuses a reference to a higher layer and builds the models in dependency
-order. A model that DuckDB cannot parse fails with its name and DuckDB's message. Two helpers
-are registered on the connection: the Python function `title_case`, Python's `str.title`, so
-variants are capitalised as Python does it, and the macro `week_start(date)`,
-the first day of the week of `project.yml`.
+The models are a dbt project (dbt-core with dbt-duckdb, D24) in `warehouse/dbt/`: one select per
+file, each built as a table, reading other models with `ref()` and the `raw_`, `seed_` and
+`run_context` tables with `source()`. The Python loader writes those inputs. A model may read from
+its own or a lower layer (seeds, then `stg_`, `int_`, `dim_`, `fct_`); a test checks that, and that
+no model names a table without `ref()` or `source()`. Two macros help: `title_case(sql)`,
+Python's `str.title` in SQL, and `week_start(sql)`, the first day of the week of `project.yml`.
+
+The same SQL is built in two ways (`dbt_engine.py`):
+
+- **By dbt**, for the stored warehouse: `hari-lari-warehouse build` runs dbt in its own process on
+  the DuckDB file, first `run`, then `test`. (`dbt build` would skip the models behind a failing
+  test, and the alert should name every check that fails.)
+- **In memory**, for a report with another anchor and for the tests: the SQL that `dbt compile`
+  made runs directly on the connection, in under a second and without starting dbt. The compiled
+  project is cached in `~/.cache/hari-lari/dbt` under a hash of its files, so the first run after
+  a change takes about 15 s longer. The Docker image compiles it at build time.
+
+`tests/test_dbt_engine.py` compares the two on every model and check. To use dbt by hand, copy a
+stored warehouse and point dbt at it:
+
+```bash
+cp data/warehouse/<date>/warehouse.duckdb /tmp/w.duckdb && cd src/hari_lari_analytics/warehouse/dbt
+HARI_LARI_WAREHOUSE=/tmp/w.duckdb uv run dbt build --profiles-dir .     # or: dbt docs generate
+```
+
+Keep a file or folder whose name starts with `dbt_` out of the Python path: dbt imports every
+top-level module with that prefix as a plugin.
 
 - **`seed_*`**: `config/item_aliases.csv`, `config/category_group.csv`,
   `config/calendar_events.csv`, and later the margin, target and fee files. The loaders in
@@ -328,18 +348,21 @@ the first day of the week of `project.yml`.
 The parity rule of plan 7.3: on the saved fixture, `fct_sales_lines` equals the lines of the
 former pandas pipeline row for row, frozen in `tests/golden/` (plan t5).
 
-**`models.yml`** (plan 7A.3) describes every model, one entry per SQL file; a missing or extra
-entry fails the load. The compiler, the registry, the checks and the JSON Schema read it, so a new
-model (expenses, say) needs no change in Python:
+**`dbt/models/models.yml`** (plan 7A.3) describes every model, one entry per SQL file; a missing or
+extra entry fails the load. The compiler, the registry, the checks and the JSON Schema read its
+`meta`, so a new model (expenses, say) needs no change in Python:
 
 ```yaml
-fct_orders:
+- name: fct_orders
   description: One receipt that counts as an order, dated at its payment
-  primary_key: receipt_nr      # a column or a list; checked for uniqueness on every build
-  time: sale_date              # the date column the windows filter on
-  calendar: true               # the trading days of dim_calendar apply to its rows
-  sample_size: orders          # the count of the default sample-size rule
-  exposed: true                # components may query it
+  config:
+    meta:
+      primary_key: [receipt_nr]    # needs a unique_key test on the same columns
+      time: sale_date              # the date column the windows filter on
+      calendar: true               # the trading days of dim_calendar apply to its rows
+      sample_size: orders          # the count of the default sample-size rule
+      exposed: true                # components may query it
+      sample_columns: [receipt_nr] # what a failing check shows
 ```
 
 - **`time`**: a model with one is queried over a window, which the query must name. A model
@@ -360,35 +383,36 @@ the calendar, and no primary key is declared where duplicates are legitimate
 
 ## Checks
 
-`checks.yml` holds data tests in the style of dbt, for any model (staging included). They run on
-every build (`open_run` raises `DataCheckError` on a failing error-level check and returns the
-warnings), and a broken check will fail the Monday job with the admin alert, like the sanity
-checks of plan 1.11, once the job builds the component report (plan 9.6); until then the live
-job does not run them. A check is an error unless it says `severity: warn`; warnings become data
-notes. Each failure names the check (or its `message`) and shows up to five sample rows, using
-the model's `sample_columns`. The primary keys of `models.yml` are checked for uniqueness first,
-without an entry here; repeating one as a `unique` check (a column or a list of columns) in
-`checks.yml` is refused.
+The checks are the dbt tests in `dbt/models/models.yml` and `dbt/tests/`, for any model (staging
+included). They run on every build: a failing error-level check raises `DataCheckError`, which
+stops the build and sends the admin alert; warnings become data notes. A check is an error unless
+its test says `severity: warn`. Each failure names the check (or its `meta.message`) and shows up
+to five sample rows, using the model's `sample_columns`. Every `primary_key` needs its
+`unique_key` test; a test of the project checks that.
 
 ```yaml
-models:
-  fct_sales_lines:
-    sample_columns: [receipt_nr, item]
-    not_null: [receipt_nr, sale_ts, adjusted_item, adjusted_category]
-    accepted_values:
-      category_group_level_1: [food, drink, consignment, unmapped]
-    relationships:
-      receipt_nr: fct_orders.receipt_nr
-    expressions:
-      - gross_sales - discounts - refunds = net_sales
-  dim_calendar:
-    expressions:
-      - expr: is_trading_day or is_closure
-        severity: warn
-        message: days without sales and without a closure in config/calendar_events.csv
-totals:                                         # sum, min, max or count of model.column
-  - sum(fct_sales_lines.net_sales) = sum(fct_orders.net_sales)
+- name: fct_sales_lines
+  data_tests:
+    - unique_key: { arguments: { columns: [payment_id, line_uuid] } }
+    - expression: { arguments: { expr: gross_sales - discounts - refunds = net_sales } }
+    - same_total: { arguments: { column: net_sales, to: ref('fct_orders'), to_column: net_sales } }
+  columns:
+    - name: receipt_nr
+      data_tests:
+        - not_null
+        - relationships: { arguments: { to: ref('fct_orders'), field: receipt_nr } }
+- name: dim_calendar
+  data_tests:
+    - expression:
+        arguments: { expr: is_trading_day or is_closure }
+        config:
+          severity: warn
+          meta: { message: days without sales and without a closure in config/calendar_events.csv }
 ```
+
+`not_null`, `accepted_values` and `relationships` are dbt's; `unique_key`, `expression` and
+`same_total` are ours (`dbt/macros/tests.sql`). A new kind of test also needs a name in
+`dbt_engine.py`.
 
 Besides these, the checks cover fractional Rupiah amounts and lines without a payment (both
 were errors in the pandas pipeline), a refund whose lines differ from Moka's refund amount (a

@@ -6,30 +6,29 @@
 -- anything sold as it, deleted records included, so an item that was renamed or created again
 -- keeps its first day. It is never after the first sale (an alias can be older than its
 -- record), and NULL when neither is known.
-create or replace view dim_items as
 with sold as (
     select
         adjusted_item,
         arg_max(adjusted_category, last_sale_ts) as adjusted_category,
         min(first_sale_date) as first_sale_date,
         max(last_sale_date) as last_sale_date
-    from int_item_lifecycle
+    from {{ ref('int_item_lifecycle') }}
     group by adjusted_item
 ),
 
 live as (
     select item_name as adjusted_item, first(category_name order by item_row) as category_name
-    from stg_items
+    from {{ ref('stg_items') }}
     where not is_deleted
     group by item_name
 ),
 
 records as (
-    select item_name as adjusted_item, created_at from stg_items
+    select item_name as adjusted_item, created_at from {{ ref('stg_items') }}
     union all
     select r.adjusted_item, c.created_at
-    from int_item_resolution as r
-    inner join stg_items as c on r.item_id = c.item_id
+    from {{ ref('int_item_resolution') }} as r
+    inner join {{ ref('stg_items') }} as c on r.item_id = c.item_id
 ),
 
 added as (
@@ -60,4 +59,4 @@ select
     i.last_sale_date
 from items as i
 left join added as a on i.adjusted_item = a.adjusted_item
-left join seed_category_groups as g on i.adjusted_category = g.category
+left join {{ source('config', 'category_groups') }} as g on i.adjusted_category = g.category

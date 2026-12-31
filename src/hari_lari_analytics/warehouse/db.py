@@ -1,22 +1,17 @@
-"""One in-memory DuckDB connection per run: the run tables, the seeds and the models.
+"""The inputs of the models: the run tables and the config files, and the in-memory build.
 
 The run tables of one extraction run become `raw_<table>` tables and the config CSV files
 `seed_<name>` tables, both with the declared columns cast to fixed types, so an empty table or a
 column that is NULL on every row still has the type the models expect. `run_context` holds the
 anchor, the first day of the week (from project.yml), which the macro `week_start` reads, and
-the time of the extraction.
-The models are the SQL files in `models/`, one `create or replace view <name> as ...` each,
-named with their layer prefix (`stg_`, `int_`, `dim_`, `fct_`). A model reads only from its own
-or a lower layer; within that rule they are built in the order of the names they use, each once
-as a table.
+the time of the extraction. The models on top of them are the dbt project in `dbt/`
+(`dbt_engine.py`).
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from graphlib import TopologicalSorter
 from pathlib import Path
 
 import duckdb
@@ -28,6 +23,7 @@ from hari_lari_analytics.core.config import DEFAULT as DEFAULT_CONFIG
 from hari_lari_analytics.core.config import local_config
 from hari_lari_analytics.core.project import Project, project
 from hari_lari_analytics.warehouse.checks import CheckReport, check
+from hari_lari_analytics.warehouse.dbt_engine import build_in_memory
 from hari_lari_analytics.warehouse.inputs import (
     ApiRun,
     InputError,
@@ -37,9 +33,6 @@ from hari_lari_analytics.warehouse.inputs import (
     load_google_rating,
     load_run,
 )
-from hari_lari_analytics.warehouse.model_specs import model_sql
-
-LAYER_RANK = {"raw": 0, "seed": 0, "stg": 1, "int": 2, "dim": 3, "fct": 4}
 
 
 @dataclass(frozen=True)
@@ -165,54 +158,50 @@ class Seeds:
             return cls.from_dir(folder)
 
 
-WEEK_START_MACRO = (
-    "create macro week_start(d) as d::date - "
-    "((isodow(d) - (select first_weekday from run_context) + 7) % 7)::int"
-)
-
-
 def connect(
     tables: dict[str, pd.DataFrame],
     seeds: Seeds,
     anchor: date | None = None,
     settings: Project | None = None,
     extracted_at: datetime | None = None,
-    database: str = ":memory:",
 ) -> duckdb.DuckDBPyConnection:
-    """Register the run tables and seeds and build every model.
+    """Register the run tables and seeds in memory and build every model on them.
 
     The models end on `anchor` (default: the day of the last payment); later sales are left out.
     The weeks start on the `first_weekday` of `settings` (default: project.yml). `extracted_at`
     is when the run was extracted, the time of the snapshots (stock levels) in local clock time.
-    `database` is a DuckDB file to build in (the stored warehouse) instead of memory.
     """
-    con = duckdb.connect(database)
+    con = duckdb.connect()
+    write_inputs(con, tables, seeds)
+    if anchor is None:
+        anchor = con.execute("select max(created_at)::date from raw_transactions").fetchall()[0][0]
+    write_context(con, anchor, settings, extracted_at)
+    build_in_memory(con)
+    return con
+
+
+def write_inputs(
+    con: duckdb.DuckDBPyConnection, tables: dict[str, pd.DataFrame], seeds: Seeds
+) -> None:
+    """Write the raw_ and seed_ tables, the sources of the dbt project."""
     for name, source in RAW_SOURCES.items():
         _register(con, f"raw_{name}", tables.get(name), source)
     for name, source in SEED_SOURCES.items():
         _register(con, f"seed_{name}", getattr(seeds, name), source)
-    if anchor is None:
-        anchor = con.execute("select max(created_at)::date from raw_transactions").fetchall()[0][0]
-    build_on_inputs(con, anchor, settings, extracted_at)
-    return con
 
 
-def build_on_inputs(
+def write_context(
     con: duckdb.DuckDBPyConnection,
     anchor: date,
     settings: Project | None = None,
     extracted_at: datetime | None = None,
 ) -> None:
-    """Build the models on the raw_ and seed_ tables already in `con`, cut at `anchor`."""
-    settings = settings or project()
-    con.create_function("title_case", str.title, ["VARCHAR"], "VARCHAR")  # Python's rules
-    con.execute(WEEK_START_MACRO)
+    """Write run_context, the table the models read the anchor and the first weekday from."""
     con.execute(
         "create table run_context as select ?::date as anchor, ?::int as first_weekday, "
         "?::timestamp as extracted_at",
-        [anchor, settings.first_isoweekday, extracted_at],
+        [anchor, (settings or project()).first_isoweekday, extracted_at],
     )
-    build_models(con)
 
 
 @dataclass
@@ -267,82 +256,3 @@ def _register(
     # a table, not a view: every model query would otherwise scan the DataFrame again
     con.execute(f"create table {name} as select {', '.join(select)}, _row from _df_{name}")
     con.unregister(f"_df_{name}")
-
-
-def model_select(name: str, sql: str) -> str:
-    """The select of a model: what follows its `create or replace view <name> as`."""
-    marker = f"create or replace view {name} as"
-    if marker not in sql:
-        raise ValueError(f"model {name} must define the view {name}")
-    return sql.split(marker, 1)[1]
-
-
-def _tables_read(node: object, tables: set[str], ctes: set[str]) -> None:
-    """Collect the base tables and the CTE names in the JSON syntax tree of a select."""
-    if isinstance(node, dict):
-        if node.get("type") == "BASE_TABLE":
-            tables.add(node["table_name"].lower())
-        for entry in node.get("cte_map", {}).get("map", []):
-            ctes.add(entry["key"].lower())
-        for child in node.values():
-            _tables_read(child, tables, ctes)
-    elif isinstance(node, list):
-        for child in node:
-            _tables_read(child, tables, ctes)
-
-
-def model_references(models: dict[str, str]) -> dict[str, set[str]]:
-    """The tables and models each model reads, from the syntax tree DuckDB parses.
-
-    DuckDB only parses (`json_serialize_sql`), so nothing has to exist yet and no function has
-    to be known; a name in a comment or a string is not a reference, and a CTE is not a table
-    (a CTE hides a model of the same name).
-    """
-    con = duckdb.connect()
-    references: dict[str, set[str]] = {}
-    for name, sql in models.items():
-        select = model_select(name, sql)
-        (text,) = con.execute("select json_serialize_sql(?)", [select]).fetchone()
-        tree = json.loads(text)
-        if tree.get("error"):
-            raise ValueError(
-                f"model {name}: DuckDB cannot read its SQL: {tree.get('error_message')}"
-            )
-        tables: set[str] = set()
-        ctes: set[str] = set()
-        _tables_read(tree, tables, ctes)
-        references[name] = tables - ctes - {name}
-    return references
-
-
-def build_order(models: dict[str, str]) -> list[str]:
-    """Models in an order that builds every reference first; a reference upwards, or to a run
-    table or seed that is not declared, is an error."""
-    graph: dict[str, set[str]] = {}
-    references = model_references(models)
-    sources = {f"raw_{n}" for n in RAW_SOURCES} | {f"seed_{n}" for n in SEED_SOURCES}
-    for name in sorted(models):
-        layer = LAYER_RANK[name.split("_", 1)[0]]
-        for ref in sorted(references[name]):
-            prefix = ref.split("_", 1)[0]
-            ref_layer = LAYER_RANK.get(prefix)
-            if ref_layer is not None and ref_layer > layer:
-                raise ValueError(f"model {name} reads {ref} from a higher layer")
-            if prefix == "raw" and ref not in sources:
-                raise ValueError(
-                    f"model {name} reads {ref}, which is not a run table of sources.yml"
-                )
-            if prefix == "seed" and ref not in sources:
-                raise ValueError(f"model {name} reads {ref}, which is not a seed (SEED_SOURCES)")
-            if prefix in LAYER_RANK and ref_layer and ref not in models:
-                raise ValueError(f"model {name} reads {ref}, which is not a model of models/")
-        graph[name] = {r for r in references[name] if r in models}
-    return list(TopologicalSorter(graph).static_order())
-
-
-def build_models(con: duckdb.DuckDBPyConnection) -> None:
-    """Build every model once, as a table: the checks and components query them many times."""
-    models = model_sql()
-    for name in build_order(models):
-        view = f"create or replace view {name} as"
-        con.execute(models[name].replace(view, f"create or replace table {name} as", 1))

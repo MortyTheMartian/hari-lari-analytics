@@ -3,18 +3,17 @@
 -- config/calendar_events.csv are joined by date range; a day with several events lists their
 -- names joined by ' + ', and its event_kind is the most telling one: closure, holiday,
 -- promotion, other.
-create or replace view dim_calendar as
 with days as (
     select unnest(generate_series(
-        (select min(sale_date) from int_sales_lines)::timestamp,
-        (select anchor from run_context)::timestamp,
+        (select min(sale_date) from {{ ref('int_sales_lines') }})::timestamp,
+        (select anchor from {{ source('run', 'run_context') }})::timestamp,
         interval 1 day
     ))::date as date
 ),
 
 orders_per_day as (
     select sale_date, count(distinct receipt_nr) filter (where counts_as_order) as orders
-    from int_sales_lines
+    from {{ ref('int_sales_lines') }}
     group by sale_date
 ),
 
@@ -31,13 +30,13 @@ events_per_day as (
         bool_or(e.kind = 'closure') as is_closure,
         bool_or(e.kind = 'promotion') as has_promotion
     from days as d
-    join seed_calendar_events as e on d.date between e.date_from and e.date_to
+    join {{ source('config', 'calendar_events') }} as e on d.date between e.date_from and e.date_to
     group by d.date
 )
 
 select
     d.date,
-    week_start(d.date) as week_start,
+    {{ week_start('d.date') }} as week_start,
     isoyear(d.date)::varchar || '-W' || lpad(week(d.date)::varchar, 2, '0') as iso_week,
     date_trunc('month', d.date)::date as month_start,
     year(d.date)::varchar || '-Q' || quarter(d.date)::varchar as quarter,

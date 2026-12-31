@@ -1,13 +1,12 @@
 -- Receipt grain: one row per receipt up to the anchor, dated at its payment. A refund on a
 -- later day therefore counts on the day of the sale here, but on the day of the refund in
 -- fct_sales_lines (the rule of today's report).
-create or replace view fct_orders as
 select
     o.receipt_nr,
     o.sale_ts,
     date_trunc('hour', o.sale_ts) as sale_hour,
     o.sale_ts::date as sale_date,
-    week_start(o.sale_ts) as sale_week,
+    {{ week_start('o.sale_ts') }} as sale_week,
     isoyear(o.sale_ts)::varchar || '-W' || lpad(week(o.sale_ts)::varchar, 2, '0') as sale_iso_week,
     date_trunc('month', o.sale_ts)::date as sale_month,
     year(o.sale_ts)::varchar || '-Q' || quarter(o.sale_ts)::varchar as sale_quarter,
@@ -32,5 +31,5 @@ select
     c.event_name,
     c.is_holiday,
     c.has_promotion
-from int_order_attributes as o
-left join dim_calendar as c on o.sale_ts::date = c.date
+from {{ ref('int_order_attributes') }} as o
+left join {{ ref('dim_calendar') }} as c on o.sale_ts::date = c.date

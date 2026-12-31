@@ -5,13 +5,12 @@
 -- bring its net sales to zero or below is fully refunded and does not count as an order.
 -- Several discount codes on one line are joined by ' + ' in name order; several modifiers by
 -- ' + ' in option id order, so their ids, names and options line up.
-create or replace view int_signed_lines as
 with discount_codes as (
     select
         payment_id,
         line_uuid,
         string_agg(distinct discount_name, ' + ' order by discount_name) as discount_code
-    from stg_transaction_line_discounts
+    from {{ ref('stg_transaction_line_discounts') }}
     where discount_name is not null
     group by payment_id, line_uuid
 ),
@@ -29,13 +28,13 @@ modifiers as (
         string_agg(modifier_option_name, ' + ' order by modifier_option_id, modifier_row)
             as modifier_option_name,
         sum(price)::bigint as modifier_price
-    from stg_transaction_line_modifiers
+    from {{ ref('stg_transaction_line_modifiers') }}
     group by payment_id, line_uuid
 ),
 
 refund_reasons as (
     select payment_id, first(refund_reason order by refund_row) as refund_reason
-    from stg_transaction_refunds
+    from {{ ref('stg_transaction_refunds') }}
     group by payment_id
 ),
 
@@ -69,8 +68,8 @@ signed as (
         l.line_id,
         l.line_row,
         l.note
-    from stg_transaction_lines as l
-    left join stg_transactions as p
+    from {{ ref('stg_transaction_lines') }} as l
+    left join {{ ref('stg_transactions') }} as p
         on l.payment_id = p.payment_id and l.payment_no = p.payment_no
     left join discount_codes as d
         on l.payment_id = d.payment_id and l.line_uuid = d.line_uuid

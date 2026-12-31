@@ -1,0 +1,36 @@
+sources:
+  - name: moka
+    schema: main
+    description: The tables of the Moka landing run, typed by the loader
+    tables:
+      - name: transactions
+        identifier: raw_transactions
+      - name: transaction_lines
+        identifier: raw_transaction_lines
+      - name: items
+        identifier: raw_items
+      - name: item_variants
+        identifier: raw_item_variants
+      - name: transaction_line_discounts
+        identifier: raw_transaction_line_discounts
+      - name: transaction_line_modifiers
+        identifier: raw_transaction_line_modifiers
+      - name: transaction_refunds
+        identifier: raw_transaction_refunds
+  - name: config
+    schema: main
+    description: The private config files, validated by the loader
+    tables:
+      - name: item_aliases
+        identifier: seed_item_aliases
+      - name: category_groups
+        identifier: seed_category_groups
+      - name: calendar_events
+        identifier: seed_calendar_events
+      - name: google_rating
+        identifier: seed_google_rating
+  - name: run
+    schema: main
+    description: The anchor, first weekday and extraction time of the build
+    tables:
+      - name: run_context

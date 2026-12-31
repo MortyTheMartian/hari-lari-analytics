@@ -2,7 +2,6 @@
 -- quantity at extraction time (a snapshot, not a history; `counted_at` is that time), and its
 -- status: negative (more sold than counted in), out of stock (0), low (1 up to the alert-at
 -- quantity) or ok. A variant without Moka's stock alert has alert-at 0.
-create or replace view fct_stock as
 select
     v.variant_id,
     i.item_name as adjusted_item,
@@ -23,8 +22,8 @@ select
             then 'low'
         else 'ok'
     end as stock_status,
-    (select extracted_at from run_context) as counted_at
-from stg_item_variants as v
-join stg_items as i on v.item_id = i.item_id
-left join dim_items as d on i.item_name = d.adjusted_item
+    (select extracted_at from {{ source('run', 'run_context') }}) as counted_at
+from {{ ref('stg_item_variants') }} as v
+join {{ ref('stg_items') }} as i on v.item_id = i.item_id
+left join {{ ref('dim_items') }} as d on i.item_name = d.adjusted_item
 where v.track_stock and not coalesce(v.is_deleted, false) and not i.is_deleted

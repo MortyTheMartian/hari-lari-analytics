@@ -5,16 +5,15 @@
 -- Items keep their identity by id (plan 9.8): `adjusted_item_variant` is today's label of the
 -- line's variant (adjusted_item plus the live variant's name), or just adjusted_item when the
 -- variant is deleted, unknown or absent; `item_variant` stays as sold.
-create or replace view int_sales_lines as
 with live_variants as (  -- the variants of today's catalog that are not deleted
     select distinct on (variant_id) variant_id, item_id, variant
-    from stg_item_variants
+    from {{ ref('stg_item_variants') }}
     where not coalesce(is_deleted, false)
     order by variant_id, item_id
 ),
 
 variant_catalog as (  -- whether the run has the catalog of variants at all
-    select count(*) > 0 as has_catalog from stg_item_variants
+    select count(*) > 0 as has_catalog from {{ ref('stg_item_variants') }}
 )
 
 select
@@ -48,7 +47,7 @@ select
     r.adjusted_category,
     date_trunc('hour', l.sale_ts) as sale_hour,
     l.sale_ts::date as sale_date,
-    week_start(l.sale_ts) as sale_week,
+    {{ week_start('l.sale_ts') }} as sale_week,
     isoyear(l.sale_ts)::varchar || '-W' || lpad(week(l.sale_ts)::varchar, 2, '0') as sale_iso_week,
     date_trunc('month', l.sale_ts)::date as sale_month,
     year(l.sale_ts)::varchar || '-Q' || quarter(l.sale_ts)::varchar as sale_quarter,
@@ -76,10 +75,10 @@ select
     l.line_id,
     l.line_row,
     l.note
-from int_signed_lines as l
-left join int_item_resolution as r
+from {{ ref('int_signed_lines') }} as l
+left join {{ ref('int_item_resolution') }} as r
     on l.item_id is not distinct from r.item_id and l.item is not distinct from r.item
 left join live_variants as v on l.variant_id = v.variant_id and l.item_id = v.item_id
-left join seed_category_groups as g
+left join {{ source('config', 'category_groups') }} as g
     on r.adjusted_category = g.category
-where l.sale_ts < (select anchor from run_context) + interval 1 day
+where l.sale_ts < (select anchor from {{ source('run', 'run_context') }}) + interval 1 day
