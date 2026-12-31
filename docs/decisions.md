@@ -55,7 +55,7 @@ to D34 on 30 Nov 2026 (phase C, t20).
   sources that are due, build the warehouse, then run the reports that are due. A report's
   `schedule` says on which days it is due, the tick says when.
 - **D23. Jibble is the first new source**, because it unlocks labour cost % and sales per labour
-  hour, which no Moka data can.
+  hour, which no Moka data can. Replaced by D37.
 - **D25. Insight rules, facets and the semantic manifest belong to `presentation`, not
   `analysis`.** Insight sentences are made of display strings (D16), a facet repeats a component
   inside a slot, and the manifest lists components and reports; in `analysis` each would import
@@ -128,6 +128,18 @@ Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
   time. More reports can be loaded onto the same tick the same way; a new job is only needed for
   something that must start outside the tick's times.
 
+### Second source (D37)
+
+- **D37 (31 Dec 2026, the owner). Google Business Profile is the second source, not Jibble**
+  (replaces D23; Jibble waits for the paid plan, t24). Only our own profile: our reviews come from
+  the Business Profile Reviews API instead of the `review-intel` scraper, and competitor analysis
+  stays a one-off outside the regular reports. So no Places API. The dbt spike (D24) follows the
+  selection of the tables.
+
 ### Open
 
+- **Storage of Google content (t49).** The Business Profile API policy allows stored content for
+  at most 30 days and not "manipulated or aggregated"
+  (https://developers.google.com/my-business/content/policies), while D26 keeps landing tables and
+  reports for good. To settle before the extractor lands anything.
 - **D24.** dbt-duckdb go or no-go, decided by the owner after the spike (t26).
