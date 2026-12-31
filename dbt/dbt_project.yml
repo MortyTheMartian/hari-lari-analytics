@@ -1,0 +1,27 @@
+# Spike t26: the warehouse models as a dbt-duckdb project (docs/decisions.md, D24).
+# The Python loader writes the typed raw_ and seed_ tables and run_context into the DuckDB
+# file; dbt builds and tests the models in it. scripts/dbt_spike.py runs both engines.
+name: hari_lari
+version: "1.0"
+config-version: 2
+profile: hari_lari
+
+model-paths: [models]
+macro-paths: [macros]
+test-paths: [tests]
+seed-paths: ["{{ env_var('HARI_LARI_SEEDS', 'seeds') }}"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  hari_lari:
+    +materialized: table
+
+seeds:
+  hari_lari:
+    +enabled: false # the other config files still go through the validating loader
+    item_aliases:
+      +enabled: true
+      +alias: seed_item_aliases
+      +column_types: { sales_item: varchar, adjusted_item: varchar, adjusted_category: varchar }

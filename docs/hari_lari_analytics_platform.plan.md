@@ -119,7 +119,7 @@ todos:
   llm: claude-opus-5-5-high
   status: pending
 - id: t26-dbt-spike
-  content: "[agent] Spike on a branch: port stg_transactions, stg_transaction_lines, int_signed_lines and fct_sales_lines to a dbt-duckdb project, with sources, one seed, the checks of those models as dbt tests and models.yml as meta; compare the outputs with the current engine on the fixture and the run of 25 Nov; measure the build time, the image size and the CI time; show how the compiler and registry would read dbt's manifest instead of models.yml. Write the result and a recommendation into docs/decisions.md. [owner] Decide go or no-go (D24). Local check: the comparison is equal on all columns. Blocked by t17-cutover-b."
+  content: "[agent] Spike on a branch: port stg_transactions, stg_transaction_lines, int_signed_lines and fct_sales_lines to a dbt-duckdb project, with sources, one seed, the checks of those models as dbt tests and models.yml as meta; compare the outputs with the current engine on the fixture and the run of 25 Nov; measure the build time, the image size and the CI time; show how the compiler and registry would read dbt's manifest instead of models.yml. Write the result and a recommendation into docs/decisions.md. [owner] Decide go or no-go (D24). Local check: the comparison is equal on all columns. Blocked by t17-cutover-b. Result 31 Dec 2026: done on branch dbt-spike, all 18 models equal on the 15 golden cases and two real runs; numbers and the recommendation (no-go for now) in docs/decisions.md, D24; waiting for the owner's decision."
   llm: claude-opus-5-5-high
   status: pending
 - id: t27-dbt-migrate

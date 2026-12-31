@@ -142,4 +142,33 @@ Asked for by the owner on 2 Dec 2026 (plan task t46); the design is in
   at most 30 days and not "manipulated or aggregated"
   (https://developers.google.com/my-business/content/policies), while D26 keeps landing tables and
   reports for good. To settle before the extractor lands anything.
-- **D24.** dbt-duckdb go or no-go, decided by the owner after the spike (t26).
+- **D24. dbt-duckdb go or no-go: the owner decides.** Spike t26, 31 Dec 2026, branch `dbt-spike`
+  (`dbt/`, `scripts/dbt_spike.py`). Recommended: no-go for now.
+  - **It works.** `fct_sales_lines` needs 14 other models, so all 18 were ported, with the 47
+    checks as dbt tests and the item aliases as a dbt seed. On the 15 golden cases and the real
+    runs of 22 Nov and 30 Dec every model has the same columns, types and rows, and the same
+    number of checks warn. (The local run of 25 Nov was cleaned up that day.)
+  - **The registry can read dbt.** The `meta` of dbt's manifest gives the same model metadata as
+    `models.yml`, so the compiler and the semantic layer would stay as they are.
+  - **It is slower, but that costs next to nothing.** Run of 30 Dec on one CPU, as in the Cloud
+    Run job, inputs, models and checks: 1.8 s now (2.0 s in the live job on 31 Dec), 15 s with
+    dbt from a cold start (5 s of it importing dbt). The live run takes about 100 s, 86 s of it
+    the download. Twice the models and tests: 19 s. Peak memory 398 MB instead of 301 MB, of
+    1 GB (without rendering a report). At the Jakarta price ($0.0000216 per vCPU-second,
+    $0.0000024 per GiB-second) 13 s more a day is about $0.01 a month before the free tier.
+    What does feel it: reports with another anchor and many tests build the models in memory
+    (0.6 s per build now).
+  - **It is bigger.** Python environment of the image: 811 MB instead of 540 MB (compressed 305
+    instead of 204 MB). It holds protobuf at 6 and python-dateutil at 2.9; the test suite passes
+    with them (1,290 passed, 74 skipped without the private data). Not measured: a CI run and
+    the built Docker image.
+  - **The version is a problem.** The spike runs on dbt v1; new installations get v2, whose
+    DuckDB adapter does not run Python functions registered by a plugin
+    (https://github.com/dbt-labs/dbt/issues/14521). Ours is one, `title_case`; it could move
+    into the loader.
+  - **What stays Python either way:** the typed `raw_` tables with their optional columns, the
+    validation of the config files, `run_context`, and the examples in check messages that the
+    alerts print (dbt reports only a count).
+  - **Look again** when dbt v2 covers this project, when a second person works on the models, or
+    when a tool that reads dbt's manifest is wanted. The branch is not for merging as it is: its
+    `uv.lock` changes versions for the live job too.

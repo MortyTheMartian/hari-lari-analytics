@@ -1,0 +1,10 @@
+hari_lari:
+  target: build
+  outputs:
+    build:
+      type: duckdb
+      path: "{{ env_var('HARI_LARI_WAREHOUSE') }}"
+      threads: 1
+      module_paths: ["{{ env_var('HARI_LARI_DBT_DIR', '.') }}/plugins"]
+      plugins:
+        - module: title_case
