@@ -1,4 +1,4 @@
-"""The model metadata of `models.yml` (plan 7A.3): validation, the primary keys in the checks,
+"""The model metadata of `models.yml` (plan 7A.3): validation,
 the time column, trading days and the sample size in the compiler, and a fictional model
 `fct_expenses` without orders that loads, compiles and runs a windowed query.
 """
@@ -11,14 +11,13 @@ import pytest
 from hari_lari_analytics.analysis.compiler import Query, QueryError, run_query
 from hari_lari_analytics.analysis.transforms import TransformContext, apply
 from hari_lari_analytics.semantic.registry import default_registry, load_registry
-from hari_lari_analytics.warehouse.checks import CheckFile, compile_checks, load_checks
 from hari_lari_analytics.warehouse.db import connect
 from hari_lari_analytics.warehouse.model_specs import (
     ModelError,
     ModelSpec,
     default_models,
     load_models,
-    model_sql,
+    model_names,
 )
 
 from .api_fixture import api_tables
@@ -41,7 +40,7 @@ def columns(con, model: str) -> set[str]:
 
 def test_every_model_has_an_entry_with_existing_columns(con):
     models = default_models()
-    assert set(models) == set(model_sql())
+    assert set(models) == model_names()
     for model in models.values():
         assert model.description, model.id
         assert set(model.primary_key) <= columns(con, model.id), model.id
@@ -56,23 +55,37 @@ def test_every_model_has_an_entry_with_existing_columns(con):
 @pytest.mark.parametrize(
     "text, message",
     [
-        ("fct_x: {time: day}", "fct_x: description: Field required"),
-        ("fct_x: {description: d, grain: line}", "fct_x: grain: Extra inputs are not permitted"),
-        ("fct_x: {description: d, calendar: true}", "fct_x: calendar needs the time column"),
-        ("stg_x: {description: d, exposed: true}", "stg_x: only dim_ and fct_ models"),
-        ("[a, b]", "expected a mapping of model names"),
+        ("{name: fct_x, config: {meta: {time: day}}}", "fct_x: description: Field required"),
+        (
+            "{name: fct_x, description: d, config: {meta: {grain: line}}}",
+            "fct_x: grain: Extra inputs are not permitted",
+        ),
+        (
+            "{name: fct_x, description: d, config: {meta: {calendar: true}}}",
+            "fct_x: calendar needs the time column",
+        ),
+        (
+            "{name: stg_x, description: d, config: {meta: {exposed: true}}}",
+            "stg_x: only dim_ and fct_ models",
+        ),
     ],
 )
 def test_invalid_entries(text, message):
     with pytest.raises(ModelError, match="^models.yml: " + message):
-        load_models(text)
+        load_models(f"models: [{text}]")
+
+
+def test_the_file_is_a_list_of_models():
+    with pytest.raises(ModelError, match="^models.yml: expected a list of models"):
+        load_models("[a, b]")
 
 
 def test_the_entries_match_the_sql_models():
+    a, b = "{name: fct_a, description: d}", "{name: fct_b, description: d}"
     with pytest.raises(ModelError, match="no entry for the model.s. fct_b"):
-        load_models("fct_a: {description: d}", names=["fct_a", "fct_b"])
+        load_models(f"models: [{a}]", names=["fct_a", "fct_b"])
     with pytest.raises(ModelError, match="fct_b is not a model in models/"):
-        load_models("fct_a: {description: d}\nfct_b: {description: d}", names=["fct_a"])
+        load_models(f"models: [{a}, {b}]", names=["fct_a"])
 
 
 def test_the_sample_size_is_a_count_metric_on_the_model():
@@ -80,24 +93,6 @@ def test_the_sample_size_is_a_count_metric_on_the_model():
     models["fct_orders"] = models["fct_orders"].model_copy(update={"sample_size": "net_sales"})
     with pytest.raises(Exception, match="fct_orders: sample_size net_sales is not a count"):
         load_registry(models=models)
-
-
-# --- the primary keys in the checks -------------------------------------------------------------
-
-
-def test_the_primary_keys_are_checked_for_uniqueness():
-    names = [c.name for c in compile_checks(load_checks(), default_models())]
-    assert "fct_sales_lines: payment_id, line_uuid is unique" in names
-    assert "dim_calendar: date is unique" in names
-    assert "stg_items: item_id is unique" in names  # a warning of checks.yml, not a key
-    without_models = [c.name for c in compile_checks(load_checks())]
-    assert "dim_calendar: date is unique" not in without_models
-
-
-def test_a_primary_key_is_not_declared_twice():
-    checks = CheckFile.model_validate({"models": {"fct_orders": {"unique": ["receipt_nr"]}}})
-    with pytest.raises(ValueError, match="fct_orders: the primary key is unique by models.yml"):
-        compile_checks(checks, default_models())
 
 
 # --- the compiler reads the models --------------------------------------------------------------

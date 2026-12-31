@@ -1,3 +1,14 @@
+# Every model: what one row is, what the framework needs to know about it (meta), and its data
+# tests (docs/components.md, "Models" and "Checks"). `meta` is read by warehouse/model_specs.py:
+#   primary_key:    the columns of the unique_key test
+#   time:           the date column the windows filter on
+#   calendar:       true if the trading days of dim_calendar apply to its rows (needs time)
+#   sample_size:    the count metric of the default sample-size rule, such as orders
+#   exposed:        true if components may query it (dim_ and fct_ models only)
+#   private:        columns that stay in warehouse.duckdb and never go into the model's mart
+#   sample_columns: the columns a failing check shows
+# A test is an error unless its config says `severity: warn`; `meta.message` is what the alerts
+# and the data notes say instead of the name of the check.
 models:
   - name: stg_transactions
     description: One payment of the API, a sale or a refund, with its receipt and payment type
@@ -5,6 +16,9 @@ models:
       meta:
         primary_key:
           - payment_id
+        sample_columns:
+          - receipt_nr
+          - refund_amount
     data_tests:
       - unique_key:
           arguments:
@@ -20,6 +34,7 @@ models:
       - name: sale_ts
         data_tests:
           - not_null
+
   - name: stg_transaction_lines
     description: One line of a payment as the API returns it
     config:
@@ -27,6 +42,9 @@ models:
         primary_key:
           - payment_id
           - line_uuid
+        sample_columns:
+          - payment_no
+          - item
     data_tests:
       - unique_key:
           arguments:
@@ -40,12 +58,16 @@ models:
           config:
             meta:
               message: the API data contains fractional Rupiah amounts
+
   - name: stg_transaction_line_discounts
     description: One discount on a line; a line can have several
+
   - name: stg_transaction_line_modifiers
     description: One modifier option on a line
+
   - name: stg_transaction_refunds
     description: The reason of a refund payment
+
   - name: stg_items
     description: One item of today's catalog, deleted items included
     data_tests:
@@ -57,6 +79,7 @@ models:
             severity: warn
             meta:
               message: an item id is listed more than once in the catalog (the first row is used)
+
   - name: stg_item_variants
     description: One variant of today's catalog with its stock settings and level at extraction
     config:
@@ -68,8 +91,10 @@ models:
           arguments:
             columns:
               - variant_id
+
   - name: int_item_resolution
     description: The adjusted item and category of a sold item, by id or by the alias file
+
   - name: int_signed_lines
     description: One line with refund payments turned into negative lines
     config:
@@ -77,6 +102,9 @@ models:
         primary_key:
           - payment_id
           - line_uuid
+        sample_columns:
+          - payment_id
+          - item
     data_tests:
       - unique_key:
           arguments:
@@ -93,6 +121,7 @@ models:
               config:
                 meta:
                   message: a line has no matching payment
+
   - name: int_sales_lines
     description: One cleaned line with its dimensions and category groups, up to the anchor
     config:
@@ -106,6 +135,7 @@ models:
             columns:
               - payment_id
               - line_uuid
+
   - name: int_order_attributes
     description: One receipt with its items, lines and has_food, has_drink and the other flags
     config:
@@ -117,6 +147,7 @@ models:
           arguments:
             columns:
               - receipt_nr
+
   - name: int_item_lifecycle
     description: One adjusted item-variant with its first and last sale
     config:
@@ -128,6 +159,7 @@ models:
           arguments:
             columns:
               - adjusted_item_variant
+
   - name: dim_items
     description: One adjusted item, live or deleted, with its category, groups and sale dates
     config:
@@ -140,6 +172,7 @@ models:
           arguments:
             columns:
               - adjusted_item
+
   - name: dim_categories
     description: One adjusted category with its category groups and sale dates
     config:
@@ -147,6 +180,8 @@ models:
         primary_key:
           - adjusted_category
         exposed: true
+        sample_columns:
+          - adjusted_category
     data_tests:
       - unique_key:
           arguments:
@@ -159,6 +194,7 @@ models:
             severity: warn
             meta:
               message: sold categories without a group in config/category_group.csv
+
   - name: dim_calendar
     description: One day from the first sale to the anchor, with trading days and events
     config:
@@ -168,6 +204,8 @@ models:
         time: date
         calendar: true
         exposed: true
+        sample_columns:
+          - date
     data_tests:
       - unique_key:
           arguments:
@@ -180,6 +218,7 @@ models:
             severity: warn
             meta:
               message: days without sales and without a closure in config/calendar_events.csv
+
   - name: fct_sales_lines
     description: One sold or refunded line, with the attributes of its receipt
     config:
@@ -193,6 +232,9 @@ models:
         exposed: true
         private:
           - note
+        sample_columns:
+          - receipt_nr
+          - item
     data_tests:
       - unique_key:
           arguments:
@@ -283,6 +325,7 @@ models:
               arguments:
                 to: ref('dim_calendar')
                 field: date
+
   - name: fct_stock
     description: One stock-tracked item-variant with its stock level at extraction time
     config:
@@ -295,6 +338,7 @@ models:
           arguments:
             columns:
               - variant_id
+
   - name: fct_orders
     description: One receipt, dated at its payment
     config:
@@ -305,6 +349,8 @@ models:
         calendar: true
         sample_size: orders
         exposed: true
+        sample_columns:
+          - receipt_nr
     data_tests:
       - unique_key:
           arguments:

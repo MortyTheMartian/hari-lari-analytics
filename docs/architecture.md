@@ -40,7 +40,7 @@ separate app at the top of the repository.
 | --- | --- | --- |
 | `core` | settings (`project.yml`), secrets, storage (local or `gs://`), logging, clock, the landing manifest contract | nothing in the package |
 | `sources/<name>` | one extractor per source system; writes `landing/<source>/<date>/` and nothing else | `core` |
-| `warehouse` | staging per source, history models, marts, seeds, data tests; dbt-duckdb from t27 (D21) | `core` |
+| `warehouse` | staging per source, history models, marts, seeds, data tests; a dbt project (D21, D24) | `core` |
 | `semantic` | metrics, dimensions, KPI tree, model metadata | `core`, `warehouse` |
 | `analysis` | the numbers: query compiler, windows, results, transforms with `decompose`, `@query` sources | `core`, `warehouse`, `semantic` |
 | `presentation` | components, facets, insight rules (D25), formats and display cells, visuals, layouts, the report engine, the renderers (PDF, PNG, XLSX, text, bundle), the semantic manifest | `core`, `warehouse`, `semantic`, `analysis` |
@@ -78,7 +78,7 @@ lives next to the engine that reads it.
 | --- | --- | --- |
 | `core` | settings, storage, secrets, logging | `project.yml` |
 | `sources/moka` | API client, tokens, fetch, table writer, checks | none (the warehouse's `sources.yml` says which landed columns it reads) |
-| `warehouse` | model build, seed loaders, data-test runner | `models/*.sql`, `sources.yml`, `models.yml`, `checks.yml`; the config CSVs (private from t11) |
+| `warehouse` | model build, seed loaders, data-test runner | `sources.yml` and the dbt project `dbt/`: models, `models.yml`, tests; the config CSVs (private from t11) |
 | `semantic` | registry | `metrics.yml`, `dimensions.yml`, `kpi_tree.yml` |
 | `analysis` | compiler, windows, transforms, `@query` sources | none |
 | `presentation` | component loader, facets, insight rule types, formats, visuals, layouts, report engine, renderers | `components/*.yml`, `reports/*.yml`, `insights.yml`, the generated `schema/*.json` and `semantic_manifest.json` |
@@ -215,7 +215,7 @@ stored; reports open it read-only instead of extracting and rebuilding (t13, t14
 
 - **Rebuildable.** It holds nothing that cannot be rebuilt from landing and config. History
   models (the catalogue and the stock over time) are built from the dated landing runs, not from
-  state kept in the warehouse, so this stays true with dbt (t27).
+  state kept in the warehouse such as dbt snapshots.
 - **Layers.** `seed_`, `stg_` (one set per source), `int_`, `dim_`, `fct_`, then the cross-source
   marts. Data tests run on every build and a failed test fails the build.
 - **Outputs.** `warehouse/<date>/warehouse.duckdb` holds every model;
@@ -234,7 +234,8 @@ stored; reports open it read-only instead of extracting and rebuilding (t13, t14
   day before), the anchor of every scheduled report today. A report with another anchor
   rebuilds the models in memory from the stored `raw_` and `seed_` tables (under a second for
   the history since January), so one file serves every anchor.
-- **Measured** on the landing run of 27 Nov 2026: the build takes about 2 s, the file is
+- **Measured** on the landing run of 27 Nov 2026, before dbt (with dbt: about 16 s, D24): the
+  build takes about 2 s, the file is
   9.4 MB, and its models and marts give the same row counts and net sales as the in-memory
   build of the same run. The weekly report built on it (t14) has the same `bundle.json` as
   the one built from the landing run (only the build time in the footer differs); its model

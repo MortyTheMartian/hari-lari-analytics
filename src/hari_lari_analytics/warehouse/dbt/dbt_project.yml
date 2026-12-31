@@ -1,0 +1,19 @@
+# The warehouse models (docs/components.md, "Models"; decision D24). The Python loader writes the
+# typed raw_ and seed_ tables and run_context into a DuckDB file; dbt builds and tests the models
+# in it (warehouse/dbt_engine.py). By hand, on a copy of a stored warehouse.duckdb:
+#   HARI_LARI_WAREHOUSE=/tmp/w.duckdb uv run dbt build --project-dir <here> --profiles-dir <here>
+name: hari_lari
+version: "1.0"
+config-version: 2
+profile: hari_lari
+
+model-paths: [models]
+macro-paths: [macros]
+test-paths: [tests]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  hari_lari:
+    +materialized: table

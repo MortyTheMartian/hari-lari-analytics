@@ -10,14 +10,13 @@
 --    the catalog at all uses its latest sales category (is_unmatched, a data note).
 --
 -- Today's spelling and category of the adjusted name always come from the live items.
-create or replace view int_item_resolution as
 with sold as (
-    select distinct item_id, item from int_signed_lines
+    select distinct item_id, item from {{ ref('int_signed_lines') }}
 ),
 
 live as (  -- the first live item of each name
     select item_name, category_name, item_row
-    from stg_items
+    from {{ ref('stg_items') }}
     where not is_deleted
     qualify row_number() over (partition by item_name order by item_row) = 1
 ),
@@ -29,13 +28,13 @@ live_spelling as (  -- the last live name of each spelling, ignoring capitalizat
 ),
 
 catalog as (
-    select * from stg_items
+    select * from {{ ref('stg_items') }}
     qualify row_number() over (partition by item_id order by item_row) = 1
 ),
 
 latest_category as (  -- the item's category on its most recent categorised sale
     select item, category
-    from int_signed_lines
+    from {{ ref('int_signed_lines') }}
     where not is_refund and category <> 'Uncategorized'
     qualify row_number() over (partition by item order by sale_ts desc, line_row desc) = 1
 ),
@@ -54,7 +53,7 @@ candidate as (
             else s.item
         end as candidate_item
     from sold as s
-    left join seed_item_aliases as a on s.item = a.sales_item
+    left join {{ source('config', 'item_aliases') }} as a on s.item = a.sales_item
     left join catalog as c on s.item_id = c.item_id
 ),
 

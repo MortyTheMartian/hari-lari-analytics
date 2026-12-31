@@ -10,7 +10,7 @@ select
     _row as line_row,
     item_id,
     trim(item_name) as item,
-    title_case(nullif(trim(item_variant_name), '')) as variant,
+    {{ title_case("nullif(trim(item_variant_name), '')") }} as variant,
     item_variant_id as variant_id,
     category_id,
     coalesce(nullif(trim(category_name), ''), 'Uncategorized') as category,

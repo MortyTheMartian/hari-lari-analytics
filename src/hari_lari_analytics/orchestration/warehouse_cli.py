@@ -1,10 +1,14 @@
 """hari-lari-warehouse: build the stored warehouse (docs/architecture.md, "The warehouse").
 
     hari-lari-warehouse build [--date YYYY-MM-DD] [--dry-run]
+    hari-lari-warehouse compile
 
 reads the newest landing run of each source on or before the date (default: today) and the
-config, builds the models, runs the data checks and writes `warehouse/<date>/` and
+config, lets dbt build and test the models and writes `warehouse/<date>/` and
 `warehouse/latest.json` under the data root. A failing error check writes nothing.
+
+`compile` compiles the dbt project into the cache folder (HARI_LARI_DBT_CACHE); the Docker image
+does it once, so that no run has to.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from hari_lari_analytics.core.landing import LANDING
 from hari_lari_analytics.core.project import project
 from hari_lari_analytics.core.store import DATA_ROOT_HELP, data_root, make_store
 from hari_lari_analytics.warehouse.build import build_warehouse
+from hari_lari_analytics.warehouse.dbt_engine import cache_dir, compiled
 from hari_lari_analytics.warehouse.inputs import InputError
 
 DRY_RUN = "dry-run"
@@ -36,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "(the landing runs are still read from the data root)")  # fmt: skip
     b.add_argument("--data-root", help=DATA_ROOT_HELP)
     b.add_argument("--config", help=CONFIG_HELP)
+    sub.add_parser("compile", help="compile the dbt project into the cache folder")
     return p
 
 
@@ -43,6 +49,10 @@ def main(argv: list[str] | None = None) -> int:
     from hari_lari_analytics.sources.moka.cli import load_env
 
     args = build_parser().parse_args(argv)
+    if args.command == "compile":
+        project_ = compiled()
+        print(f"{len(project_.models)} models and {len(project_.checks)} checks in {cache_dir()}")
+        return 0
     load_env()
     settings = project()
     root = make_store(data_root(args.data_root))

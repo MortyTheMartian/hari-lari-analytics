@@ -8,10 +8,8 @@ import pytest
 from hari_lari_analytics.warehouse.db import (
     RAW_SOURCES,
     Seeds,
-    build_order,
     connect,
     load_sources,
-    model_references,
     open_run,
 )
 from hari_lari_analytics.warehouse.inputs import (
@@ -20,7 +18,6 @@ from hari_lari_analytics.warehouse.inputs import (
     load_calendar_events,
     load_category_groups,
 )
-from hari_lari_analytics.warehouse.model_specs import model_sql
 
 from .api_fixture import api_tables
 from .conftest import FIXTURES
@@ -265,15 +262,6 @@ def test_the_run_tables_come_from_sources_yml(tmp_path):
         load_sources(path)
 
 
-def test_build_order_refuses_a_table_that_is_not_declared():
-    with pytest.raises(ValueError, match="stg_x reads raw_stock, which is not a run table of"):
-        build_order({"stg_x": "create or replace view stg_x as select * from raw_stock"})
-    with pytest.raises(ValueError, match="stg_x reads seed_menu, which is not a seed"):
-        build_order({"stg_x": "create or replace view stg_x as select * from seed_menu"})
-    with pytest.raises(ValueError, match="fct_x reads int_gone, which is not a model"):
-        build_order({"fct_x": "create or replace view fct_x as select * from int_gone"})
-
-
 def test_stock_is_a_snapshot_of_the_tracked_live_variants_at_the_extraction():
     at = datetime(2026, 10, 14, 9, 30)
     con = connect(api_tables(), SEEDS, extracted_at=at)
@@ -377,83 +365,6 @@ def test_a_deleted_item_falls_back_to_its_alias_then_to_its_own_category():
 def test_several_discount_codes_on_one_line_are_joined():
     (code,) = _line("two_discount_codes", "R002", "Latte", "discount_code")
     assert code == "CLEANUP20 + FOUNDER25"
-
-
-def test_build_order_puts_references_first_and_refuses_upward_references():
-    models = {
-        "fct_a": "create or replace view fct_a as select * from int_b join dim_c using (x)",
-        "int_b": "create or replace view int_b as select * from stg_d",
-        "dim_c": "create or replace view dim_c as select * from int_b",
-        "stg_d": "create or replace view stg_d as select * from raw_transactions",
-    }
-    order = build_order(models)
-    assert order.index("stg_d") < order.index("int_b") < order.index("dim_c") < order.index("fct_a")
-    with pytest.raises(ValueError, match="higher layer"):
-        build_order({"int_x": "create or replace view int_x as select * from fct_a", **models})
-
-
-def test_build_order_reads_the_sql_with_duckdb_not_the_comments_and_strings():
-    models = {
-        # names in a comment, in a string and in a block comment are not references
-        "int_b": (
-            "create or replace view int_b as\n-- reads fct_a, but only in this comment\n"
-            "select 'dim_c' as note, * from stg_d /* fct_a */"
-        ),
-        "fct_a": "create or replace view fct_a as select * from int_b",
-        "stg_d": "create or replace view stg_d as select * from raw_transactions",
-    }
-    assert model_references(models) == {
-        "int_b": {"stg_d"},
-        "fct_a": {"int_b"},
-        "stg_d": {"raw_transactions"},
-    }
-    order = build_order(models)  # a reference upwards (int_b reads fct_a) would raise
-    assert order.index("stg_d") < order.index("int_b") < order.index("fct_a")
-
-
-def test_build_order_reads_joins_subqueries_ctes_and_unions():
-    models = {
-        "fct_a": (
-            "create or replace view fct_a as with c as (select * from int_b)\n"
-            "select title_case(x), week_start(d), (select max(y) from dim_c) as m "
-            "from c join Stg_D as d using (k) where k in (select k from raw_transactions) "
-            "union all select 1, 2, 3 from main.seed_item_aliases, generate_series(1, 3)"
-        ),
-        "int_b": "create or replace view int_b as select 1 as x",
-        "dim_c": "create or replace view dim_c as select 1 as y",
-        "stg_d": "create or replace view stg_d as select 1 as k",
-    }
-    # `c` is a CTE, not a table; names are case-folded; functions need not exist; USING needs
-    # no tables to exist, since DuckDB only parses
-    assert model_references(models)["fct_a"] == {
-        "int_b", "dim_c", "stg_d", "raw_transactions", "seed_item_aliases",
-    }  # fmt: skip
-    assert build_order(models).index("fct_a") == 3
-
-
-def test_build_order_says_which_model_cannot_be_read():
-    with pytest.raises(ValueError, match=r"model int_x: DuckDB cannot read its SQL.*syntax error"):
-        build_order({"int_x": "create or replace view int_x as select from from"})
-    with pytest.raises(ValueError, match="model int_x must define the view int_x"):
-        build_order({"int_x": "select 1"})
-    with pytest.raises(ValueError, match=r"model int_x: DuckDB cannot read its SQL.*SELECT"):
-        build_order({"int_x": "create or replace view int_x as insert into t values (1)"})
-
-
-def test_the_real_models_depend_on_what_they_read_not_on_their_comments():
-    models = model_sql()
-    # fct_orders names fct_sales_lines in a comment only
-    assert "fct_sales_lines" in models["fct_orders"]
-    references = model_references(models)
-    assert references["fct_orders"] == {"dim_calendar", "int_order_attributes"}
-    assert references["fct_sales_lines"] == {
-        "dim_calendar", "dim_items", "int_order_attributes", "int_sales_lines",
-    }  # fmt: skip
-    assert references["stg_transactions"] == {"raw_transactions"}
-    order = build_order(models)  # also proves that no model reads a higher layer
-    assert sorted(order) == sorted(models)
-    for name, refs in references.items():
-        assert all(order.index(r) < order.index(name) for r in refs if r in models)
 
 
 REAL_RUN = Path("data/extract/2026-11-22")

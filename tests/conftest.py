@@ -2,6 +2,9 @@ from pathlib import Path
 
 import pytest
 
+from hari_lari_analytics.warehouse import dbt_engine
+
+DBT_BUILD_FILE = dbt_engine.build_file
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -11,6 +14,30 @@ def pytest_addoption(parser):
         action="store_true",
         help="rewrite tests/snapshots/ from the current results of the components",
     )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def quick_warehouse():
+    """Stored warehouses are built without starting dbt (5 s each): the compiled SQL runs on the
+    file instead. The tests of `real_dbt` let dbt build, and compare the two."""
+    import duckdb
+
+    from hari_lari_analytics.warehouse.checks import run_checks
+
+    def build_file(database):
+        with duckdb.connect(str(database)) as con:
+            dbt_engine.build_in_memory(con)
+            return run_checks(con)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dbt_engine, "build_file", build_file)
+        yield
+
+
+@pytest.fixture
+def real_dbt(monkeypatch):
+    """dbt itself builds the stored warehouses of the test."""
+    monkeypatch.setattr(dbt_engine, "build_file", DBT_BUILD_FILE)
 
 
 @pytest.fixture(scope="module")

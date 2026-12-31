@@ -923,6 +923,8 @@ name = "hari-lari-analytics"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "dbt-core" },
+    { name = "dbt-duckdb" },
     { name = "duckdb" },
     { name = "jinja2" },
     { name = "matplotlib" },
@@ -943,10 +945,6 @@ gcp = [
 ]
 
 [package.dev-dependencies]
-dbt = [
-    { name = "dbt-core" },
-    { name = "dbt-duckdb" },
-]
 dev = [
     { name = "import-linter" },
     { name = "jsonschema" },
@@ -956,6 +954,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dbt-core", specifier = ">=1.12.8,<2" },
+    { name = "dbt-duckdb", specifier = ">=1.12.0,<2" },
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "google-cloud-secret-manager", marker = "extra == 'gcp'", specifier = ">=2.20.0" },
     { name = "google-cloud-storage", marker = "extra == 'gcp'", specifier = ">=2.18.0" },
@@ -973,10 +973,6 @@ requires-dist = [
 provides-extras = ["gcp"]
 
 [package.metadata.requires-dev]
-dbt = [
-    { name = "dbt-core", specifier = ">=1.12.8" },
-    { name = "dbt-duckdb", specifier = ">=1.12.0" },
-]
 dev = [
     { name = "import-linter", specifier = ">=2.17" },
     { name = "jsonschema", specifier = ">=4.26.0" },

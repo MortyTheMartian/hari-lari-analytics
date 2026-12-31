@@ -1,4 +1,9 @@
-{# The checks dbt does not ship: a composite key, a condition on every row, equal totals. #}
+{# The checks dbt does not ship: a composite key, a condition on every row, equal totals; and
+   dbt's not_null with whole rows, for the sample rows of a failing check. #}
+
+{% test not_null(model, column_name) %}
+select * from {{ model }} where {{ column_name }} is null
+{% endtest %}
 
 {% test unique_key(model, columns) %}
 select {{ columns | join(', ') }}, count(*) as n

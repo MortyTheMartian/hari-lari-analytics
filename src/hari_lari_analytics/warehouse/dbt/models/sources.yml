@@ -21,6 +21,8 @@ sources:
     schema: main
     description: The private config files, validated by the loader
     tables:
+      - name: item_aliases
+        identifier: seed_item_aliases
       - name: category_groups
         identifier: seed_category_groups
       - name: calendar_events

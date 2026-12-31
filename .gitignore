@@ -41,3 +41,8 @@ extraction/google_business/output/
 
 # Written into the workspace by google-github-actions/auth
 gha-creds-*.json
+
+# dbt run by hand
+src/hari_lari_analytics/warehouse/dbt/target/
+src/hari_lari_analytics/warehouse/dbt/logs/
+.user.yml

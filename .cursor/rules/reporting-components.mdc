@@ -72,8 +72,9 @@ when the default rule (30 of the model's `sample_size` count) is wrong for it. T
 every reference and says which metric and model fail. Add a test with a hand-computed value to
 `tests/test_registry.py`, and describe a business definition in `METRICS.md`.
 
-A new column a metric needs comes from the SQL of a model in `warehouse/models/`
-(`warehouse/models.yml` has the metadata: primary key, time column, whether it is exposed); a
+A new column a metric needs comes from the SQL of a model in `warehouse/dbt/models/`
+(`models.yml` there has the metadata: primary key, time column, whether it is exposed, and the
+tests); a
 new way to group is a dimension in `semantic/dimensions.yml` (grain, models, labels, bins).
 
 ## Add a component

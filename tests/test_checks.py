@@ -1,100 +1,77 @@
+"""The data checks (the dbt tests of the warehouse) as the build, the alerts and the data notes
+see them. tests/test_dbt_engine.py covers dbt itself."""
+
 from datetime import date
 from pathlib import Path
 
-import duckdb
-import pydantic
 import pytest
 
-from hari_lari_analytics.warehouse.checks import (
-    DataCheckError,
-    check,
-    load_checks,
-    run_checks,
-)
+from hari_lari_analytics.warehouse.checks import Check, DataCheckError, check, run_checks
 from hari_lari_analytics.warehouse.db import connect, open_run
 
 from .api_fixture import api_tables
 from .test_models import REAL_RUN, SEEDS
 
 
-@pytest.fixture
-def con():
-    con = duckdb.connect()
-    con.execute(
-        """
-        create table orders as select * from (values
-            ('R1', 10, 'cash'), ('R2', 20, 'card'), ('R2', 5, 'card'), ('R3', null, 'gold')
-        ) as t(receipt, amount, payment);
-        create table lines as select * from (values ('R1', 10), ('R2', 25), ('R9', 1))
-            as t(receipt, amount);
-        """
-    )
-    return con
+@pytest.mark.parametrize(
+    "change, name, sample",
+    [
+        (
+            "insert into fct_orders select * from fct_orders where receipt_nr = 'R001'",
+            "fct_orders: receipt_nr is unique",
+            [("R001", 2)],
+        ),
+        (
+            "update fct_orders set sale_ts = null where receipt_nr = 'R001'",
+            "fct_orders: sale_ts is not null",
+            [(None, "R001")],  # the column, then the sample_columns of the model
+        ),
+        (
+            "update fct_sales_lines set event_type = 'Gift' where receipt_nr = 'R001'",
+            "fct_sales_lines: event_type in ('Payment', 'Refund')",
+            [("Gift",)],
+        ),
+        (
+            "update fct_sales_lines set receipt_nr = 'R999' where receipt_nr = 'R001'",
+            "fct_sales_lines: every receipt_nr is in fct_orders.receipt_nr",
+            [("R999",)],  # once, however many lines
+        ),
+        (
+            "update fct_orders set refunds = null where receipt_nr = 'R001'",
+            "fct_orders: gross_sales - discounts - refunds = net_sales",  # NULL fails too
+            [("R001",)],
+        ),
+    ],
+)
+def test_each_kind_of_check_shows_its_failing_rows(change, name, sample):
+    con = connect(api_tables(), SEEDS)
+    con.execute(change)
+    failed = {r.check.name: r for r in run_checks(con).errors}
+    assert failed[name].sample == sample and failed[name].failures == 1
 
 
-def _run(con, text: str):
-    return run_checks(con, load_checks(text))
+def test_a_failing_total_shows_both_sides():
+    con = connect(api_tables(), SEEDS)
+    lines, orders = con.execute(
+        "select (select sum(quantity) from fct_sales_lines), (select sum(items) from fct_orders)"
+    ).fetchone()
+    con.execute("update fct_orders set items = items + 1 where receipt_nr = 'R001'")
+    (failed,) = run_checks(con).errors
+    assert failed.check.name == "totals: sum(fct_sales_lines.quantity) = sum(fct_orders.items)"
+    assert failed.sample == [(lines, orders + 1)]
 
 
-def _failures(con, text: str) -> list[tuple[str, int, list]]:
-    return [(r.check.name, r.failures, r.sample) for r in _run(con, text).results if not r.passed]
-
-
-def test_unique_single_and_composite(con):
-    assert _failures(con, "models: {orders: {unique: [receipt, [receipt, amount]]}}") == [
-        ("orders: receipt is unique", 1, [("R2", 2)])
-    ]
-
-
-def test_not_null_shows_the_sample_columns(con):
-    text = "models: {orders: {sample_columns: [receipt], not_null: [amount, payment]}}"
-    assert _failures(con, text) == [("orders: amount is not null", 1, [(None, "R3")])]
-
-
-def test_accepted_values(con):
-    text = "models: {orders: {accepted_values: {payment: [cash, card]}}}"
-    assert _failures(con, text) == [("orders: payment in ('cash', 'card')", 1, [("gold",)])]
-
-
-def test_relationships(con):
-    text = "models: {lines: {relationships: {receipt: orders.receipt}}}"
-    assert _failures(con, text) == [("lines: every receipt is in orders.receipt", 1, [("R9",)])]
-
-
-def test_expressions_treat_null_as_failing(con):
-    text = "models: {orders: {sample_columns: [receipt], expressions: [amount > 0]}}"
-    assert _failures(con, text) == [("orders: amount > 0", 1, [("R3",)])]
-
-
-def test_totals_show_both_sides(con):
-    text = "totals: [sum(orders.amount) = sum(lines.amount), count(orders.receipt) = 4]"
-    assert _failures(con, text) == [
-        ("totals: sum(orders.amount) = sum(lines.amount)", 1, [(35, 36)])
-    ]
-
-
-def test_warnings_do_not_stop_the_build_and_errors_do(con):
-    warn = """
-    models:
-      orders:
-        not_null:
-          - {column: amount, severity: warn, message: an order without amount}
-    """
-    report = check(con, load_checks(warn))
+def test_warnings_do_not_stop_the_build_and_errors_do():
+    con = connect(api_tables(), SEEDS)
+    sql = "select receipt_nr from fct_orders where receipt_nr = 'R001'"
+    report = check(con, [Check("orders", "warn", sql, "an order to look at")])
     assert [r.describe() for r in report.warnings] == [
-        "an order without amount: 1 failing row(s), e.g. None"
+        "an order to look at: 1 failing row(s), e.g. R001"
     ]
-    with pytest.raises(DataCheckError, match=r"1 data check\(s\) failed:\n- orders: amount"):
-        check(con, load_checks("models: {orders: {not_null: [amount]}}"))
-
-
-def test_unknown_keys_and_bad_sql_are_errors(con):
-    with pytest.raises(pydantic.ValidationError, match="not_nul"):
-        load_checks("models: {orders: {not_nul: [amount]}}")
-    with pytest.raises(pydantic.ValidationError, match="severity"):
-        load_checks("models: {orders: {not_null: [{column: amount, severity: fatal}]}}")
-    with pytest.raises(ValueError, match="not valid SQL"):
-        _run(con, "models: {orders: {not_null: [no_such_column]}}")
+    with pytest.raises(DataCheckError, match=r"1 data check\(s\) failed:\n- orders: 1 failing"):
+        check(con, [Check("orders", "error", sql)])
+    with pytest.raises(ValueError, match="check 'orders' is not valid SQL"):
+        check(con, [Check("orders", "error", "select no_such_column from fct_orders")])
 
 
 def _errors(tables) -> list[str]:
