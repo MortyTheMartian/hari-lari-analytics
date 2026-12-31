@@ -185,6 +185,7 @@
                       "category_aov",
                       "contributive_aov",
                       "discount_rate",
+                      "discount_share",
                       "discounts",
                       "drink_attach_rate",
                       "drink_orders",
@@ -196,11 +197,13 @@
                       "items_per_order",
                       "items_sold",
                       "last_sale_ts",
+                      "net_of_gross",
                       "net_sales",
                       "net_sales_per_trading_day",
                       "orders",
                       "penetration",
                       "refunds",
+                      "refunds_of_gross",
                       "share",
                       "stock_counted_at",
                       "stock_level",
@@ -797,6 +800,7 @@
                 "category_aov",
                 "contributive_aov",
                 "discount_rate",
+                "discount_share",
                 "discounts",
                 "drink_attach_rate",
                 "drink_orders",
@@ -808,11 +812,13 @@
                 "items_per_order",
                 "items_sold",
                 "last_sale_ts",
+                "net_of_gross",
                 "net_sales",
                 "net_sales_per_trading_day",
                 "orders",
                 "penetration",
                 "refunds",
+                "refunds_of_gross",
                 "share",
                 "stock_counted_at",
                 "stock_level",
@@ -877,6 +883,7 @@
                 "category_aov",
                 "contributive_aov",
                 "discount_rate",
+                "discount_share",
                 "discounts",
                 "drink_attach_rate",
                 "drink_orders",
@@ -888,11 +895,13 @@
                 "items_per_order",
                 "items_sold",
                 "last_sale_ts",
+                "net_of_gross",
                 "net_sales",
                 "net_sales_per_trading_day",
                 "orders",
                 "penetration",
                 "refunds",
+                "refunds_of_gross",
                 "share",
                 "stock_counted_at",
                 "stock_level",
@@ -2104,6 +2113,20 @@
                       "description": "a parameter"
                     }
                   ]
+                },
+                "axis": {
+                  "anyOf": [
+                    {
+                      "default": false,
+                      "title": "Axis",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -2496,6 +2519,79 @@
               "required": [
                 "type",
                 "column"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "A whole split into its parts, as amounts of one result or as groups of one amount, with",
+              "properties": {
+                "type": {
+                  "const": "pie"
+                },
+                "parts": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "minProperties": 1,
+                      "title": "Parts",
+                      "type": "object"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "whole": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Whole"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "none_text": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "None Text"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "parts"
               ],
               "additionalProperties": false
             },
@@ -2932,6 +3028,20 @@
                       ],
                       "title": "Style",
                       "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$([a-z_][a-z0-9_]*)$",
+                      "description": "a parameter"
+                    }
+                  ]
+                },
+                "long_names": {
+                  "anyOf": [
+                    {
+                      "default": false,
+                      "title": "Long Names",
+                      "type": "boolean"
                     },
                     {
                       "type": "string",

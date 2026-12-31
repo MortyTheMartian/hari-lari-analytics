@@ -1,0 +1,12 @@
+# The result of the component on the test fixture (tests/test_snapshots.py).
+# Refresh with `uv run pytest tests/test_snapshots.py --update-snapshots` and read the diff.
+component: gross_sales_split
+params: {}
+facets:
+- key: null
+  label: null
+  metric: null
+  shape: single
+  csv: |
+    is_total,gross_sales,net_sales,discounts,refunds,net_of_gross,discount_rate,refunds_of_gross,n_orders
+    True,148000,98000,10000,40000,0.6621621622,0.06756756757,0.2702702703,2

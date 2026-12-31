@@ -208,7 +208,7 @@ adjusted_item:
   sort: { by: net_sales, desc: true }
 
 item_added_date:
-  label: Added
+  label: Added to menu
   description: >-
     The day the adjusted item was added to the menu: put in Moka (its oldest catalog record, also after a rename or
     when it was created again), or its first sale if that is earlier. Read it next to

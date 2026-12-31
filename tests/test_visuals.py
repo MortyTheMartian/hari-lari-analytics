@@ -13,6 +13,7 @@ import yaml
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import to_rgb
 from matplotlib.lines import Line2D
+from matplotlib.patches import Wedge
 from matplotlib.text import Text
 from pydantic import ValidationError
 
@@ -132,6 +133,12 @@ visual: {type: dot_plot}
     "stacked_share_bar": """
 query: {model: fct_orders, dimensions: [payment_type], metrics: [share, orders], window: L14D}
 visual: {type: stacked_share_bar, details: [orders]}
+""",
+    "pie": """
+query: {model: fct_sales_lines, metrics: [gross_sales, net_sales, discounts, refunds, net_of_gross,
+        discount_rate, refunds_of_gross], window: L14D}
+visual: {type: pie, whole: gross_sales, parts: {net_sales: net_of_gross, discounts: discount_rate,
+         refunds: refunds_of_gross}}
 """,
     "heatmap": """
 query: {model: fct_orders, dimensions: [weekday, hour_of_day], metrics: [orders], window: L14D}
@@ -268,6 +275,119 @@ def test_a_filled_table_spreads_its_rows_over_the_area(ctx):
 
     assert table_height(False) < 0.3  # four rows of at most 24 points each
     assert table_height(True) == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize("axis", [False, True])
+def test_a_dot_plot_draws_its_percent_axis_beside_the_labels_when_asked(ctx, axis):
+    result = run_facets(component(CASES["dot_plot"], "dot_plot"), ctx)[0].result
+    fig = visuals.page()
+    visuals.draw("dot_plot", {"axis": axis}, visuals.Area(fig, (0.05, 0.05, 0.4, 0.5)), result)
+    FigureCanvasAgg(fig).print_png(io.BytesIO())
+    (ax,) = fig.axes
+    ticks = [t.get_text() for t in ax.get_xticklabels()]
+    assert bool(ticks) is axis
+    if axis:
+        assert "0%" in ticks and all(t.endswith("%") and "." not in t for t in ticks)
+    assert any("." in t.get_text() for t in ax.texts)  # the dots keep their labels
+
+
+def wedges(fig) -> list[float]:
+    """The share of the circle of every slice of a pie."""
+    return [(w.theta2 - w.theta1) / 360 for w in fig.findobj(Wedge)]
+
+
+def draw_pie(result, options) -> list:
+    fig = visuals.page()
+    visuals.draw("pie", options, visuals.Area(fig, (0.05, 0.05, 0.18, 0.4)), result)
+    return fig
+
+
+def test_a_pie_splits_gross_sales_into_net_sales_discounts_and_refunds(ctx):
+    fig = render(component(CASES["pie"], "pie"), ctx)
+    parts = [213000 / 263000, 10000 / 263000, 40000 / 263000]
+    assert sorted(wedges(fig)) == pytest.approx(sorted(parts), abs=1e-4)
+    shown = strings(fig)
+    assert {"Net Sales", "81.0%", "213,000", "Discounts", "10,000", "Refunds", "40,000"} <= set(
+        shown
+    )
+    assert {"Total gross sales", "263,000"} <= set(shown)
+
+
+def test_a_pie_with_a_negative_part_is_a_note(ctx):
+    comp = component(CASES["pie"], "pie")
+    result = run_facets(comp, ctx)[0].result
+    result = result.replace(result.df.assign(net_sales=-1000))  # more refunded than sold
+    fig = draw_pie(result, comp.bind(None).spec.visual.options)
+    assert strings(fig) == [charts.NEGATIVE_PART] and not wedges(fig)
+
+
+def test_the_discount_pie_has_the_codes_only(ctx):
+    comp = load_components()["discount_split"]
+    fig = render(comp, ctx, {"period": "full"})
+    assert wedges(fig) == pytest.approx([1])
+    assert "FOUNDER25" in strings(fig) and "No discount" not in strings(fig)
+
+
+def test_a_period_without_discounts_says_so(ctx):
+    comp = load_components()["discount_split"]
+    result = run_facets(comp, ctx, {"period": "full"})[0].result
+    empty = result.replace(result.df.iloc[:0], empty=True)
+    fig = draw_pie(empty, comp.bind(None).spec.visual.options)
+    assert strings(fig) == ["No discounts in this period"]
+
+
+@pytest.mark.parametrize(
+    ("query", "visual", "message"),
+    [
+        ("metrics: [discounts, orders]", "parts: {discounts: orders}", "not a share"),
+        (
+            "metrics: [discounts, discount_share], dimensions: [discount_code]",
+            "parts: {discounts: discount_share}, whole: discounts",
+            "totals: true",
+        ),
+        (
+            "metrics: [discounts, discount_share], dimensions: [discount_code], "
+            "top: {n: 1, by: discounts}",
+            "parts: {discounts: discount_share}",
+            "other: true",
+        ),
+        (
+            "metrics: [discounts, refunds, discount_share], dimensions: [discount_code]",
+            "parts: {discounts: discount_share, refunds: discount_share}",
+            "one amount",
+        ),
+    ],
+)
+def test_a_pie_that_is_not_a_whole_does_not_load(query, visual, message):
+    text = f"""
+query: {{model: fct_sales_lines, window: L14D, {query}}}
+visual: {{type: pie, {visual}}}
+"""
+    with pytest.raises(ComponentError, match=message):
+        component(text, "pie")
+
+
+def test_long_names_give_the_items_the_room_of_the_other_columns(ctx):
+    text = """
+query: {model: fct_sales_lines, dimensions: [adjusted_item, item_added_date, item_first_sale_date],
+        metrics: [net_sales], window: L14D}
+visual: {type: table}
+"""
+    result = run_facets(component(text, "table"), ctx)[0].result
+    name = "Christmas Hot Chocolate"
+    result = result.replace(result.df.assign(adjusted_item=name))
+
+    def shown(long_names: bool) -> list[str]:
+        fig = visuals.page()
+        options = {"style": "compact", "long_names": long_names}
+        area = visuals.Area(fig, (0.05, 0.05, 0.36, 0.9))  # a phone card is about 4.2 inches
+        visuals.draw("table", options, area, result)
+        return strings(fig)
+
+    assert not any(s.startswith(name) for s in shown(False))
+    wide = shown(True)
+    assert any(s.startswith(name) for s in wide)
+    assert {"ADDED TO\nMENU", "FIRST\nSOLD"} <= set(wide)
 
 
 def delta_bars(fig) -> list[tuple[float, tuple[float, ...]]]:

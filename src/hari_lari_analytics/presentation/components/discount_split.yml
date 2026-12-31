@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: discount_split
+title: Discounts by code
+description: >-
+  How the discounts of the period are spread over the discount codes; beyond four codes the
+  smallest are grouped as "Other".
+hint: Share of total discounts
+params: { period: L6W }
+query:
+  model: fct_sales_lines
+  dimensions: [discount_code]
+  metrics: [discounts, discount_share]
+  window: $period
+  where: { discounted: true }
+  top: { n: 3, by: discounts, other: true }
+  totals: true
+visual:
+  type: pie
+  parts: { discounts: discount_share }
+  whole: discounts
+  none_text: No discounts in this period

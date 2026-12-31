@@ -6,6 +6,7 @@ It draws with plottable through the building blocks of today's report. Every str
 
 from __future__ import annotations
 
+import textwrap
 from datetime import date
 from typing import Literal
 
@@ -44,6 +45,8 @@ class TableOptions(Options):
     total: bool = True  # show the total row, when the query has one
     # compact: amounts as 1.23M and 85k, in narrower columns, for a table on a phone page
     style: Literal["full", "compact"] = "full"
+    # the names get the room: the titles of the dates on two lines, the other columns narrow
+    long_names: bool = False
     fill: bool = False  # spread the rows over the whole area instead of stacking them at the top
     # groups: a row per group; metrics: a row per metric (current, prior, change), the
     # default for a result without dimensions
@@ -209,6 +212,9 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
     theme = area.theme
     pres = present(result, options.style)
     number_w, delta_w = (0.62, 0.74) if options.style == "compact" else (0.85, 0.75)
+    name_w, title_w = 1.9 if options.rank else 1.6, 0.76  # title_w: room for NET SALES
+    if options.long_names:
+        name_w, title_w, number_w, delta_w = 2.85, 0.9, 0.5, 0.55
     metrics = options.columns or pres.metrics
     dims = [c for c, col in pres.columns.items() if col.kind == "dimension"]
     grouped = any(
@@ -224,18 +230,24 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
         ColumnDefinition(
             "label",
             title=(pres.columns[dims[0]].label if dims else "").upper(),
-            width=1.9 if options.rank else 1.6,
+            width=name_w,
             textprops={"ha": "left"},
         )
     ]
     for dim in dims[1:]:
         dates = all(isinstance(r[dim].value, date) for r in rows if r.kind == "row")
         data[f"dim:{dim}"] = []
+        title = pres.columns[dim].label.upper()
+        # a date is short (23 Dec): only a title longer than FIRST SOLD needs more
+        date_w = 0.85 + 0.12 * max(len(title) - 10, 0)
+        if dates and options.long_names:
+            lines = textwrap.wrap(title, max(len(title) // 2 + 2, 6))
+            title, date_w = "\n".join(lines), max(0.66, 0.1 * max(map(len, lines)))
         defs.append(
             ColumnDefinition(
                 f"dim:{dim}",
-                title=pres.columns[dim].label.upper(),
-                width=0.85 if dates else 1.2,  # a date is short: 23 Dec
+                title=title,
+                width=date_w if dates else 1.2,
                 textprops={"ha": "left", "color": theme.color("muted")},
             )
         )
@@ -268,7 +280,7 @@ def _by_group(area: Area, result: Result, options: TableOptions) -> None:
                     m,
                     title=(col.unit or "NOW") if group else label,
                     group=group,
-                    width=number_w if group else max(number_w, 0.76),  # room for its title
+                    width=number_w if group else max(number_w, title_w),
                     textprops={"ha": "right", "weight": weight},
                 )
             )

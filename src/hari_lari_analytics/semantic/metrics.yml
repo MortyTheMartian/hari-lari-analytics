@@ -139,6 +139,31 @@ discount_rate:
   additivity: none
   derived: discounts / nullif(gross_sales, 0)
 
+# with discount_rate, the parts of gross sales: the three add up to 100% (net_from_gross)
+net_of_gross:
+  label: Net sales of gross
+  description: Net sales as a share of gross sales
+  format: pct
+  up_is_good: true
+  additivity: none
+  derived: net_sales / nullif(gross_sales, 0)
+
+refunds_of_gross:
+  label: Refunds of gross
+  description: Refunds as a share of gross sales
+  format: pct
+  up_is_good: false
+  additivity: none
+  derived: refunds / nullif(gross_sales, 0)
+
+discount_share:
+  label: "% of discounts"
+  description: Share of the discounts of the whole filter
+  format: pct
+  up_is_good: null
+  additivity: full  # the shares of the groups add up to 100%
+  relative: discounts / nullif(total.discounts, 0)
+
 net_sales_per_trading_day:
   label: Net sales per trading day
   description: Net sales divided by the days with at least one order in the window

@@ -732,7 +732,7 @@ without sales sends one text line instead of the photo (`deliver.when_empty`, ow
 | --- | --- | --- |
 | How was the week? | `week_verdict`, `period_kpis`, `category_group_trend`, `weekday_levels`, `category_groups` | Good or bad, on which days, and in food or in drinks? |
 | What sold? | `category_changes`, `top_items`, `new_items` | Which categories and items made the change, and do the new ones land? |
-| Discounts, and what is next | `discount_codes`, `look_ahead`, `data_notes` | What did we give away, and what do the next seven days bring? |
+| Discounts, and what is next | `discount_codes`, `gross_sales_split`, `discount_split`, `look_ahead`, `data_notes` | What did we give away, and what do the next seven days bring? |
 
 `weekday_levels` holds each day against the average of the same weekday in the four weeks before
 (transform `usual_level`). The report replaced the sections L14D, L6W and L3M of the first one;

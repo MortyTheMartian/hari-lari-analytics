@@ -88,7 +88,9 @@ def test_the_fixture_totals_by_hand(con):
         "gross_sales": 263000, "discounts": 10000, "refunds": 40000, "net_sales": 213000,
         "orders": 4,  # R003 is fully refunded
         "items_sold": 7, "aov": 53250, "items_per_order": 1.75, "avg_item_price": 213000 / 7,
-        "discount_rate": 10000 / 263000, "net_sales_per_trading_day": 71000,
+        "discount_rate": 10000 / 263000, "net_of_gross": 213000 / 263000,
+        "refunds_of_gross": 40000 / 263000, "discount_share": 1.0,
+        "net_sales_per_trading_day": 71000,
         "food_orders": 1, "drink_orders": 2, "food_and_drink_orders": 0,
         "food_attach_rate": 0.0, "drink_attach_rate": 0.0,
         "share": 1.0, "penetration": 1.0, "contributive_aov": 53250, "category_aov": 53250,

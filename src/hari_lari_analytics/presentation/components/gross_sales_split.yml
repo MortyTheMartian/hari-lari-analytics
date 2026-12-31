@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../schema/component.schema.json
+id: gross_sales_split
+title: Gross sales
+description: >-
+  What became of the gross sales of the period: net sales, discounts and refunds, which add up
+  to gross sales. A refund counts in the period it was paid back, not in that of the sale.
+hint: Net sales, discounts and refunds
+params: { period: L6W }
+query:
+  model: fct_sales_lines
+  metrics: [gross_sales, net_sales, discounts, refunds, net_of_gross, discount_rate, refunds_of_gross]
+  window: $period
+visual:
+  type: pie
+  parts: { net_sales: net_of_gross, discounts: discount_rate, refunds: refunds_of_gross }
+  whole: gross_sales

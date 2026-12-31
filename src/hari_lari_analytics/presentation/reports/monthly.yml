@@ -53,7 +53,7 @@ pages:
         span: 4
         height: 2
         with: { visual: { columns: [net_sales], style: compact }, insights: [group_sales] }
-      - { component: category_penetration, row: 2, col: 1, span: 4 }
+      - { component: category_penetration, row: 2, col: 1, span: 4, with: { visual: { axis: true } } }
       - component: page_findings
         row: 2
         col: 5
@@ -85,7 +85,7 @@ pages:
         col: 8
         span: 5
         with:
-          hint: "Added = put on the menu · Δ items vs the month before"
+          hint: "Δ items vs the month before"
           transforms: [first_sold, { sort_limit: { by: net_sales, n: 6 } }]
           visual: { style: compact }
       - { component: losing_ground, row: 2, col: 8, span: 5, with: { visual: { style: compact } } }
