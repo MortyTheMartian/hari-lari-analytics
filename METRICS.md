@@ -48,6 +48,8 @@ below in SQL. Amounts are whole Indonesian Rupiah (IDR).
 | Discounts IDR | Sum of Discounts (positive numbers) |
 | Refunds IDR | Sum of Refunds (positive numbers) |
 | Net Sales IDR | Sum of Net Sales = Gross − Discounts − Refunds |
+| Net sales, discounts and refunds of gross | Each ÷ Gross Sales IDR; the three add up to 100%. A refund counts on the day it was paid back, so it can belong to a sale of an earlier period |
+| % of discounts | Discounts IDR of a discount code ÷ all discounts, both within the same filter |
 | Orders | Distinct count of receipt numbers, excluding fully refunded receipts |
 | Average Order Value | Net Sales IDR ÷ Orders |
 | Items Sold | Sum of Quantity (refund lines subtract) |
@@ -56,8 +58,8 @@ below in SQL. Amounts are whole Indonesian Rupiah (IDR).
 | Contributive AOV | % Category Order Penetration × Category AOV = Net Sales IDR of the category ÷ all orders |
 | First Sale Timestamp | Earliest payment line, excluding fully refunded receipts |
 | Last Sale Timestamp | Latest payment line, excluding fully refunded receipts |
-| Added (dimension) | The day the item was added to the menu, that is put in Moka: the oldest catalog record of the item, also after a rename or when it was created again, or its first sale if that is earlier |
-| First sold (dimension) | The first day the item was sold; long after *Added* it is an old item that sold at last, not a new one |
+| Added to menu (dimension) | The day the item was added to the menu, that is put in Moka: the oldest catalog record of the item, also after a rename or when it was created again, or its first sale if that is earlier |
+| First sold (dimension) | The first day the item was sold; long after *Added to menu* it is an old item that sold at last, not a new one |
 
 Orders are distinct counts: they cannot be summed across categories, items or payment types,
 because one receipt can contain several. Always count them from the lines.

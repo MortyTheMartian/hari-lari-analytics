@@ -313,7 +313,9 @@ def draw(
         else parse_options(name, raw_options or {})
     )
     if result.meta.empty and result.meta.window is not None:
-        area.text(0, 0.5, EMPTY_TEXT, role="body", color="muted", va="center")
+        # a visual of a filtered part of the sales (the discounts) says what there is none of
+        text = getattr(options, "none_text", None) or EMPTY_TEXT
+        area.text(0, 0.5, text, role="body", color="muted", va="center")
         return
     if result.meta.shape not in spec.accepts:
         raise VisualError(

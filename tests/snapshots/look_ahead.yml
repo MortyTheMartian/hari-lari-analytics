@@ -10,4 +10,5 @@ facets:
   csv: |
     kind,note
     event,"No holiday, closure or promotion in the calendar, 14 Oct to 20 Oct"
-    order,"Reorder: Latte-Hot (0), Latte-Cold (3)"
+    order,Reorder: Latte-Cold (3)
+    stock_check,"Stock discrepancy, recount and reorder if needed: Focaccia Tomato (-7), Latte-Hot (0)"

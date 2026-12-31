@@ -6,7 +6,7 @@ description: >-
   week before and against the last eight. The first page is also the photo: the verdict, the key
   figures, eight weeks by category group, the days against their usual level and the category
   groups. The second page is what sold (the categories, the top items, the new items), the third
-  the discounts and the week ahead. Sent to the owners every Monday at 04:00 for the
+  the discounts (with what they and the refunds took of gross sales) and the week ahead. Sent to the owners every Monday at 04:00 for the
   week that ended on Sunday.
 kicker: Hari Lari Cafe · Weekly
 footer: Hari Lari Cafe · Moka POS sales
@@ -61,14 +61,16 @@ pages:
           query: { dimensions: [adjusted_item], top: { n: 10, by: net_sales } }
           visual: { columns: [items_sold, net_sales], bars: [], deltas: { items_sold: delta }, style: compact }
           insights: [top_entries]
-      - { component: new_items, row: 3, col: 1, with: { visual: { style: compact } } }
+      - { component: new_items, row: 3, col: 1, with: { visual: { style: compact, long_names: true } } }
   - id: next
     title: Discounts, and what is next
-    grid: { columns: 12, rows: [2.6, 1.4, 1] }
+    grid: { columns: 12, rows: [2.6, 1.5, 1.4, 1] }
     slots:
       - component: discount_codes
         row: 1
         col: 1
         with: { visual: { columns: [orders, discounts, discount_rate] } }
-      - { component: look_ahead, row: 2, col: 1 }
-      - { component: data_notes, row: 3, col: 1 }
+      - { component: gross_sales_split, row: 2, col: 1, span: 6 }
+      - { component: discount_split, row: 2, col: 7, span: 6 }
+      - { component: look_ahead, row: 3, col: 1 }
+      - { component: data_notes, row: 4, col: 1 }

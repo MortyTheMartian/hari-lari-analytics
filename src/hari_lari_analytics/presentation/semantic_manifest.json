@@ -235,6 +235,9 @@
         "items_per_order",
         "avg_item_price",
         "discount_rate",
+        "net_of_gross",
+        "refunds_of_gross",
+        "discount_share",
         "net_sales_per_trading_day",
         "share",
         "penetration",
@@ -335,6 +338,9 @@
         "items_per_order",
         "avg_item_price",
         "discount_rate",
+        "net_of_gross",
+        "refunds_of_gross",
+        "discount_share",
         "net_sales_per_trading_day",
         "share",
         "penetration",
@@ -633,6 +639,65 @@
         "gross_sales"
       ],
       "expression": "discounts / nullif(gross_sales, 0)"
+    },
+    {
+      "id": "net_of_gross",
+      "kind": "derived",
+      "label": "Net sales of gross",
+      "description": "Net sales as a share of gross sales",
+      "format": "pct",
+      "unit": "",
+      "up_is_good": true,
+      "additivity": "none",
+      "min_n": null,
+      "models": [
+        "fct_orders",
+        "fct_sales_lines"
+      ],
+      "depends_on": [
+        "gross_sales",
+        "net_sales"
+      ],
+      "expression": "net_sales / nullif(gross_sales, 0)"
+    },
+    {
+      "id": "refunds_of_gross",
+      "kind": "derived",
+      "label": "Refunds of gross",
+      "description": "Refunds as a share of gross sales",
+      "format": "pct",
+      "unit": "",
+      "up_is_good": false,
+      "additivity": "none",
+      "min_n": null,
+      "models": [
+        "fct_orders",
+        "fct_sales_lines"
+      ],
+      "depends_on": [
+        "gross_sales",
+        "refunds"
+      ],
+      "expression": "refunds / nullif(gross_sales, 0)"
+    },
+    {
+      "id": "discount_share",
+      "kind": "relative",
+      "label": "% of discounts",
+      "description": "Share of the discounts of the whole filter",
+      "format": "pct",
+      "unit": "",
+      "up_is_good": null,
+      "additivity": "full",
+      "min_n": null,
+      "models": [
+        "fct_orders",
+        "fct_sales_lines"
+      ],
+      "depends_on": [
+        "discounts"
+      ],
+      "expression": "discounts / nullif(total.discounts, 0)"
     },
     {
       "id": "net_sales_per_trading_day",
@@ -1384,7 +1449,7 @@
     },
     {
       "id": "item_added_date",
-      "label": "Added",
+      "label": "Added to menu",
       "description": "The day the adjusted item was added to the menu: put in Moka (its oldest catalog record, also after a rename or when it was created again), or its first sale if that is earlier. Read it next to `item_first_sale_date`: a first sale long after it is an old item that sold at last, not a new one",
       "grain": "item",
       "models": [
@@ -1957,6 +2022,7 @@
       "name": "dot_plot",
       "description": "One dot per row for a metric (a share or a rate), the prior value as a hollow dot and the dot coloured by its change.",
       "options": [
+        "axis",
         "labels",
         "metric",
         "prior"
@@ -2060,6 +2126,23 @@
       ]
     },
     {
+      "name": "pie",
+      "description": "A whole split into its parts, as amounts of one result or as groups of one amount, with a legend of the names, shares and amounts.",
+      "options": [
+        "none_text",
+        "parts",
+        "whole"
+      ],
+      "accepts": [
+        "single",
+        "rows"
+      ],
+      "min_size": [
+        0.16,
+        0.2
+      ]
+    },
+    {
       "name": "scatter_quadrant",
       "description": "Two metrics as a scatter, split into quadrants where `classify` split them (menu engineering), the points coloured by their class.",
       "options": [
@@ -2135,6 +2218,7 @@
         "delta_bars",
         "deltas",
         "fill",
+        "long_names",
         "orientation",
         "prior",
         "rank",
@@ -2983,6 +3067,41 @@
       ]
     },
     {
+      "id": "discount_split",
+      "title": "Discounts by code",
+      "description": "How the discounts of the period are spread over the discount codes; beyond four codes the smallest are grouped as \"Other\".",
+      "hint": "Share of total discounts",
+      "note": null,
+      "params": {
+        "period": "L6W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "dimensions": [
+          "discount_code"
+        ],
+        "metrics": [
+          "discounts",
+          "discount_share"
+        ],
+        "window": "$period",
+        "where": {
+          "discounted": true
+        },
+        "top": {
+          "n": 3,
+          "by": "discounts",
+          "other": true
+        },
+        "totals": true
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "pie",
+      "insights": []
+    },
+    {
       "id": "event_days",
       "title": "The event against each comparable day",
       "description": "Net sales and orders in the hours of the event on every day it is compared with, and on the day itself, so one odd day in the average can be seen.",
@@ -3177,6 +3296,34 @@
       "insights": []
     },
     {
+      "id": "gross_sales_split",
+      "title": "Gross sales",
+      "description": "What became of the gross sales of the period: net sales, discounts and refunds, which add up to gross sales. A refund counts in the period it was paid back, not in that of the sale.",
+      "hint": "Net sales, discounts and refunds",
+      "note": null,
+      "params": {
+        "period": "L6W"
+      },
+      "unbound": [],
+      "query": {
+        "model": "fct_sales_lines",
+        "metrics": [
+          "gross_sales",
+          "net_sales",
+          "discounts",
+          "refunds",
+          "net_of_gross",
+          "discount_rate",
+          "refunds_of_gross"
+        ],
+        "window": "$period"
+      },
+      "transforms": [],
+      "facet": null,
+      "visual": "pie",
+      "insights": []
+    },
+    {
       "id": "key_figures",
       "title": "Key figures",
       "description": "The period's figures against the prior period: net sales, orders, AOV, items sold, gross sales, discounts, refunds, and the first and last sale.",
@@ -3246,7 +3393,7 @@
     {
       "id": "look_ahead",
       "title": "Look ahead",
-      "description": "The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and what to reorder for them.",
+      "description": "The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and what to reorder for them, and the items with a stock of zero or below in Moka, to recount and reorder if needed.",
       "hint": null,
       "note": null,
       "params": {},
@@ -3378,7 +3525,7 @@
       "id": "new_items",
       "title": "Are the new items landing?",
       "description": "The items first sold in the last four weeks of the period: when they were added to the menu, when they first sold, the items sold and the net sales in the period, and the change in items sold against the period before. An item added long before its first sale is not new.",
-      "hint": "First sold in the last 4 weeks · Added = put on the menu{% if meta.compare_ok %} · Δ items vs {{ meta.window.compare_label }}{% endif %}",
+      "hint": "First sold in the last 4 weeks{% if meta.compare_ok %} · Δ items vs {{ meta.window.compare_label }}{% endif %}",
       "note": null,
       "params": {
         "period": "L1W"
@@ -4214,7 +4361,7 @@
     {
       "id": "weekly",
       "title": "Weekly report",
-      "description": "The weekly report, at most five minutes, as a phone scroll: the last complete week against the week before and against the last eight. The first page is also the photo: the verdict, the key figures, eight weeks by category group, the days against their usual level and the category groups. The second page is what sold (the categories, the top items, the new items), the third the discounts and the week ahead. Sent to the owners every Monday at 04:00 for the week that ended on Sunday.",
+      "description": "The weekly report, at most five minutes, as a phone scroll: the last complete week against the week before and against the last eight. The first page is also the photo: the verdict, the key figures, eight weeks by category group, the days against their usual level and the category groups. The second page is what sold (the categories, the top items, the new items), the third the discounts (with what they and the refunds took of gross sales) and the week ahead. Sent to the owners every Monday at 04:00 for the week that ended on Sunday.",
       "params": {
         "period": "L1W"
       },
@@ -4262,6 +4409,8 @@
           "components": [
             "data_notes",
             "discount_codes",
+            "discount_split",
+            "gross_sales_split",
             "look_ahead"
           ]
         }

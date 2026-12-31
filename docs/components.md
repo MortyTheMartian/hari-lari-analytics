@@ -850,7 +850,7 @@ registry, the calendar, and the run (with its manifest) and the data-check repor
 one. They are `notes` (where the data comes from, extraction errors and warnings from the run
 manifest, data-check warnings) and `lines_export` (the cleaned lines with the columns of the
 Excel export, never the line note), the lists `to_do` (the cash of the day, what to reorder and to
-recount), `look_ahead` (the calendar events and stock of the next `days`) and `unsold_items` (live
+recount), `look_ahead` (the calendar events of the next `days`, what to reorder and the stock at zero or below to check) and `unsold_items` (live
 items without a sale in the `window`), and `google_rating` (the latest rating in the window against
 the one before it).
 
@@ -1188,13 +1188,14 @@ autocompletes `visual:` too.
 | `kpi_card` | single, series | one metric: the value, its change and prior; on a series with `totals: true` the window total and a sparkline of the buckets | `metric` (default: the facet's), `prior`, `sparkline`, `style`, `card` |
 | `summary_card` | single, series | a period card: the window, its comparison and two or three metrics with their change, and a sparkline on a series | `metrics`, `sparkline`, `card` |
 | `text_line` | single | one line of values: "Gross 1.2M · Discounts 85k · Refunds 0 IDR" | `metrics`, `labels`, `style` |
-| `table` | rows, single, series | one row per group: dimension columns, metric columns with bars, prior values and deltas, rank, the total row; a result without dimensions as one row per metric (current, prior, change) | `columns`, `bars`, `deltas`, `prior`, `bold`, `rank`, `total`, `orientation`, `fill` (spread the rows over the whole slot, as the key figures), `style` (`compact`: 1.23M and 85k in narrower columns, for a phone page) |
+| `table` | rows, single, series | one row per group: dimension columns, metric columns with bars, prior values and deltas, rank, the total row; a result without dimensions as one row per metric (current, prior, change) | `columns`, `bars`, `deltas`, `prior`, `bold`, `rank`, `total`, `orientation`, `fill` (spread the rows over the whole slot, as the key figures), `style` (`compact`: 1.23M and 85k in narrower columns, for a phone page), `long_names` (the room goes to the names: date titles on two lines, narrow columns) |
 | `banner` | any | the verdict of a report: its first sentence large, the next one small, on a card in the tone's colour; it is the sentences, so its card draws none below and the page's findings do not repeat it | |
 | `stacked_trend` | series | bars over buckets, stacked by one more dimension, with the total and its growth above; needs `totals: true`. A group keeps its colour (the order of the dimension's labels) whatever its size | `metric`, `growth`, `labels`, `events` |
 | `bar_trend` | series, rows | bars over buckets or an ordered dimension (hours), prior ticks, growth labels, a second metric as a line, highlighted bars, event marks | `metric`, `line`, `prior`, `growth`, `labels`, `highlight`, `events`, `color` |
 | `hbar` | rows | horizontal bars of one metric per group, with value labels and prior ticks | `metric`, `prior`, `highlight`, `labels` |
-| `dot_plot` | rows | one dot per group, the prior as a hollow dot joined by a line, coloured by tone | `metric`, `prior`, `labels` |
+| `dot_plot` | rows | one dot per group, the prior as a hollow dot joined by a line, coloured by tone | `metric`, `prior`, `labels`, `axis` (the value axis with its grid, also when the dots are labelled) |
 | `stacked_share_bar` | rows | one bar split by the groups' shares (a `pct` metric), with a legend of values | `metric`, `details` |
+| `pie` | single, rows | a whole split into its parts, with a legend of names, shares and amounts: on a result without groups one slice per amount (gross sales into net sales, discounts and refunds), else one per group; a note instead when a part is negative. Two side by side have the same size | `parts` (amount: its share, a `pct` metric), `whole` (the amount of the full pie, the last line of the legend), `none_text` (instead of "No sales in this period") |
 | `heatmap` | matrix | the cells of a pivot shaded by value (a change shaded good or bad), with the values written in | `labels`, `color` |
 | `scatter_quadrant` | rows | two metrics per group, the split lines of a `classify` quadrant, points coloured by class | `x`, `y`, `classes`, `labels` |
 | `waterfall` | decomposition | the KPI's prior value, one step per driver or member (level 1), the current value; a note when there is no valid comparison or the change is not split | `labels` |

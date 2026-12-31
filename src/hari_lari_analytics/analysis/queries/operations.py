@@ -13,6 +13,7 @@ from hari_lari_analytics.analysis.windows import resolve
 from hari_lari_analytics.core.project import project
 
 NAMES = 5  # the names a note writes before "and n more"
+CHECK_NAMES = 20  # the same for the stock to check, which is a list to walk along the shelf
 CASH = "Cash"
 # not items of the menu: the open-price entry and what the catalog holds without a category
 NOT_MENU = ("Uncategorized", "Other", "Custom Amount")
@@ -32,26 +33,37 @@ def _items(n: int) -> str:
     return "1 item" if n == 1 else f"{n} items"
 
 
-def _stock_notes(ctx: QueryContext, recount: bool) -> list[tuple[str, str]]:
-    """What to order (at or below the alert-at quantity) and, with `recount`, what to count again:
-    a negative stock means more was sold than counted in, so it says nothing about the shelf."""
+def _stock(ctx: QueryContext, *statuses: str) -> list[str]:
+    """The item-variants with one of these stock statuses and their stock, lowest first."""
     rows = ctx.con.execute(
-        "select stock_status, adjusted_item_variant, in_stock from fct_stock "
-        "where stock_status in ('negative', 'out', 'low') order by in_stock, adjusted_item_variant"
+        "select adjusted_item_variant, in_stock from fct_stock "
+        "where list_contains(?, stock_status) order by in_stock, adjusted_item_variant",
+        [list(statuses)],
     ).fetchall()
+    return [f"{name} ({int(n)})" for name, n in rows]
+
+
+def _day_stock_notes(ctx: QueryContext) -> list[tuple[str, str]]:
+    """What to order (at or below the alert-at quantity) and what to count again: a negative
+    stock means more was sold than counted in, so it says nothing about the shelf."""
     notes = []
-    order = [f"{name} ({int(n)})" for status, name, n in rows if status != "negative"]
-    if order:
+    if order := _stock(ctx, "out", "low"):
         notes.append(("order", f"Reorder: {_listed(order)}"))
-    negative = [f"{name} ({int(n)})" for status, name, n in rows if status == "negative"]
-    if negative and recount:
-        notes.append(
-            (
-                "recount",
-                f"Recount: {_items(len(negative))} below zero in Moka, "
-                f"such as {', '.join(negative[:2])}",
-            )
-        )
+    if negative := _stock(ctx, "negative"):
+        text = f"Recount: {_items(len(negative))} below zero in Moka, such as "
+        notes.append(("recount", text + ", ".join(negative[:2])))
+    return notes
+
+
+def _week_stock_notes(ctx: QueryContext) -> list[tuple[str, str]]:
+    """What to order (low, but in stock) and, by name, every item at zero or below: the shelf is
+    empty or Moka's count is wrong, so someone has to look before ordering."""
+    notes = []
+    if order := _stock(ctx, "low"):
+        notes.append(("order", f"Reorder: {_listed(order)}"))
+    if check := _stock(ctx, "negative", "out"):
+        text = "Stock discrepancy, recount and reorder if needed: "
+        notes.append(("stock_check", text + _listed(check, CHECK_NAMES)))
     return notes
 
 
@@ -68,7 +80,7 @@ def to_do(ctx: QueryContext, options: NoOptions) -> Result:
     amount = settings.numbers.number(cash, settings.currency.decimals)
     text = f"Cash to match in the till: {amount} {settings.currency.code}"
     rows = [("cash", f"{text} in {receipts} order{'' if receipts == 1 else 's'}")]
-    return _notes(rows + _stock_notes(ctx, recount=True))
+    return _notes(rows + _day_stock_notes(ctx))
 
 
 class LookAheadOptions(_Strict):
@@ -78,7 +90,7 @@ class LookAheadOptions(_Strict):
 @query("look_ahead", LookAheadOptions)
 def look_ahead(ctx: QueryContext, options: LookAheadOptions) -> Result:
     """The holidays, closures and promotions of the next days (config/calendar_events.csv) and
-    what to reorder for them."""
+    what to reorder for them, and the items at zero or below to check."""
     start = ctx.calendar.anchor + timedelta(days=1)
     end = ctx.calendar.anchor + timedelta(days=options.days)
     events = ctx.con.execute(
@@ -93,7 +105,7 @@ def look_ahead(ctx: QueryContext, options: LookAheadOptions) -> Result:
     if not rows:
         span = f"{start:%-d %b} to {end:%-d %b}"
         rows.append(("event", f"No holiday, closure or promotion in the calendar, {span}"))
-    return _notes(rows + _stock_notes(ctx, recount=False))
+    return _notes(rows + _week_stock_notes(ctx))
 
 
 class UnsoldOptions(_Strict):

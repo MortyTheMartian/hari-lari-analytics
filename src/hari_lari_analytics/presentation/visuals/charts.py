@@ -1,4 +1,4 @@
-"""The charts: bar_trend, stacked_trend, hbar, dot_plot, stacked_share_bar, heatmap,
+"""The charts: bar_trend, stacked_trend, hbar, dot_plot, stacked_share_bar, pie, heatmap,
 scatter_quadrant and waterfall. Their labels come from `present.py`; the raw
 values only place the marks."""
 
@@ -7,14 +7,15 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 from pydantic import Field, model_validator
 
 from hari_lari_analytics.analysis.compiler import Query
 from hari_lari_analytics.analysis.result import Result
 from hari_lari_analytics.presentation import formats
-from hari_lari_analytics.presentation.present import Presentation, Row, present
+from hari_lari_analytics.presentation.present import Cell, Presentation, Row, present
 from hari_lari_analytics.presentation.visuals import (
+    EMPTY_TEXT,
     POINT,
     Area,
     DrawContext,
@@ -39,6 +40,7 @@ from hari_lari_analytics.presentation.visuals.common import (
     series_rows,
     text_color,
     time_column,
+    window_row,
 )
 from hari_lari_analytics.presentation.visuals.theme import Token
 
@@ -71,6 +73,13 @@ def _style(ax, area: Area, grid: str | None = "y") -> None:
 def _value_formatter(result: Result, metric: str) -> FuncFormatter:
     fmt = result.meta.metrics[metric].format
     return FuncFormatter(lambda v, _: formats.value_text(v, fmt, "compact"))
+
+
+def _share_axis(ax) -> None:
+    """Few ticks on a percent axis, without decimals when every tick is a whole percent."""
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
+    whole = all(abs(t * 100 - round(t * 100)) < 1e-6 for t in ax.get_xticks())
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: formats.pct(v, 0 if whole else 1)))
 
 
 def _rows(result: Result, pres: Presentation) -> list[Row]:
@@ -468,6 +477,7 @@ class DotPlotOptions(Options):
     metric: str | None = None
     prior: bool = True  # the prior value as a hollow dot joined to the current one
     labels: bool = True
+    axis: bool = False  # the value axis with its grid, also when the dots are labelled
 
 
 @visual(
@@ -487,7 +497,7 @@ def dot_plot(area: Area, result: Result, options: DotPlotOptions, ctx: DrawConte
     if not rows:
         return
     values = numbers(rows, metric)
-    ax, yy = _category_axes(area, rows, ticks=not options.labels)
+    ax, yy = _category_axes(area, rows, ticks=options.axis or not options.labels)
     prior = options.prior and pres.compare_ok and f"prior_{metric}" in pres.columns
     high = max(values + [0])
     if prior:
@@ -512,7 +522,10 @@ def dot_plot(area: Area, result: Result, options: DotPlotOptions, ctx: DrawConte
     for y, v, color, alpha in zip(yy, values, colors, alphas, strict=True):
         ax.scatter([v], [y], s=46, color=color, alpha=alpha, zorder=4, clip_on=False)
     ax.set_xlim(-0.03 * max(high, 1e-9), max(high, 1e-9) * 1.2)
-    ax.xaxis.set_major_formatter(_value_formatter(result, metric))
+    if options.axis and result.meta.metrics[metric].format == "pct":
+        _share_axis(ax)
+    else:
+        ax.xaxis.set_major_formatter(_value_formatter(result, metric))
     if options.labels:
         for i, (y, r) in enumerate(zip(yy, rows, strict=True)):
             right = max(values[i], prior_values[i]) if prior else values[i]
@@ -632,6 +645,125 @@ def stacked_share_bar(
                 color="muted",
                 va="top",
             )
+
+
+# --- pie -----------------------------------------------------------------------------------
+
+PIE_INCHES = 1.5  # the diameter at most, so that two pies side by side have the same size
+PIE_LINE = 1.9  # the line step of the legend, in label sizes
+PIE_LEGEND_INCHES = 2.6  # the width of the legend at most
+NEGATIVE_PART = "No pie: a part is negative"
+
+
+class PieOptions(Options):
+    # amount: its share (format pct). A result without groups has a slice per amount, one with
+    # groups a slice per group, of the one amount named here
+    parts: dict[str, str] = Field(min_length=1)
+    whole: str | None = None  # the amount of the full pie, as the last line of the legend
+    none_text: str | None = None  # instead of "No sales in this period"
+
+
+def _pie_check(options: PieOptions, query, shape, registry) -> None:
+    need_metrics("pie", "parts", [*options.parts, *options.parts.values()], query)
+    need_metrics("pie", "whole", [options.whole], query)
+    for share in options.parts.values():
+        if registry.metric(share).format != "pct":
+            raise VisualError(f"visual pie: parts: {share} is not a share (format pct)")
+    if not isinstance(query, Query) or not query.dimensions:
+        return
+    if len(options.parts) != 1:
+        raise VisualError("visual pie: parts names one amount when the query has dimensions")
+    if options.whole is not None and not query.totals:
+        raise VisualError("visual pie: whole is the total row, so the query needs `totals: true`")
+    if query.top is not None and not query.top.other:
+        raise VisualError(
+            "visual pie: the slices are the whole only with every group: with `top`, set "
+            "`other: true`"
+        )
+
+
+def _pie_slices(result: Result, options: PieOptions) -> list[tuple[str, Cell, Cell]]:
+    """(name, amount, share) of each slice. An amount that is zero keeps its line in the legend
+    (no refunds), a group without any is left out. The amounts are in full: rounded ones would
+    not add up to the whole."""
+    pres = present(result)
+    if result.meta.shape == "single":
+        labels = result.meta.metrics
+        return [
+            (labels[a].label, pres.rows[0][a], pres.rows[0][s]) for a, s in options.parts.items()
+        ]
+    ((amount, share),) = options.parts.items()
+    return [(r.label, r[amount], r[share]) for r in _rows(result, pres) if r[amount].value]
+
+
+def _pie_legend_points(area: Area, count: int, options: PieOptions) -> float:
+    return area.theme.size("label") * PIE_LINE * (count + (options.whole is not None)) + 8
+
+
+def _pie_height(area: Area, result: Result, options: PieOptions, ctx: DrawContext) -> float:
+    """The pie and its legend lines, as `pie` draws them."""
+    count = len(_pie_slices(result, options))
+    diameter = min(PIE_INCHES, area.inches[0])
+    return diameter + _pie_legend_points(area, count, options) * POINT
+
+
+@visual(
+    "pie",
+    PieOptions,
+    accepts=("single", "rows"),
+    min_size=(0.16, 0.2),
+    check=_pie_check,
+    height=_pie_height,
+)
+def pie(area: Area, result: Result, options: PieOptions, ctx: DrawContext) -> None:
+    """A whole split into its parts, as amounts of one result or as groups of one amount, with
+    a legend of the names, shares and amounts."""
+    theme = area.theme
+    slices = _pie_slices(result, options)
+    values = [float(amount.value or 0) for _, amount, _ in slices]
+    if min(values, default=0) < 0 or not any(values):
+        text = NEGATIVE_PART if any(values) else options.none_text or EMPTY_TEXT
+        area.text(0, 0.5, text, color="muted", va="center")
+        return
+    width, height = area.inches
+    legend_points = _pie_legend_points(area, len(slices), options)
+    diameter = max(min(PIE_INCHES, width, height - legend_points * POINT), 0.1)
+    w, h = diameter / width, diameter / height
+    ax = area.axes((1 - w) / 2, 1 - h, w, h)
+    drawn = [i for i, v in enumerate(values) if v > 0]  # an empty slice would leave a hairline
+    ax.pie(
+        [values[i] for i in drawn],
+        colors=[theme.series_color(i) for i in drawn],
+        radius=1,
+        startangle=90,
+        counterclock=False,
+        # a thin gap between the slices; one slice alone has no edge to show
+        wedgeprops={
+            "edgecolor": theme.color("card"),
+            "linewidth": 0.6 if len(drawn) > 1 else 0,
+        },
+    )
+    ax.set(xlim=(-1, 1), ylim=(-1, 1))
+
+    lw = min(PIE_LEGEND_INCHES / width, 1)
+    left, right = (1 - lw) / 2, (1 + lw) / 2
+    step = area.points_y(theme.size("label") * PIE_LINE)
+    y = 1 - h - area.points_y(8) - step / 2
+    mark_w = area.points_x(theme.size("label") * 1.5)
+    for i, (name, amount, share) in enumerate(slices):
+        area.text(left, y, "●", role="label", color=theme.series_color(i), va="center")
+        shown = fits(name, area, "label", 0.52 * lw - mark_w)
+        area.text(left + mark_w, y, shown, role="label", va="center")
+        share_x = right - 0.31 * lw
+        area.text(share_x, y, share.text, role="label", weight="semibold", ha="right", va="center")
+        area.text(right, y, amount.text, role="label", color="muted", ha="right", va="center")
+        y -= step
+    if options.whole is not None:
+        row = window_row(present(result))
+        label = result.meta.metrics[options.whole].label
+        style = {"role": "label", "weight": "semibold", "va": "center"}
+        area.text(left + mark_w, y, f"Total {label.lower()}", **style)
+        area.text(right, y, row[options.whole].text, ha="right", **style)
 
 
 # --- heatmap -------------------------------------------------------------------------------

@@ -264,6 +264,14 @@ def test_look_ahead_names_the_events_or_says_there_are_none(ctx):
     assert notes(ahead, "look_ahead", days=1)[0].startswith("No holiday, closure or promotion")
 
 
+def test_look_ahead_lists_the_stock_at_zero_or_below_to_check(ctx):
+    order, check = notes(ctx, "look_ahead")[1:]
+    assert order == "Reorder: Latte-Cold (3)"
+    assert check == (
+        "Stock discrepancy, recount and reorder if needed: Focaccia Tomato (-7), Latte-Hot (0)"
+    )
+
+
 def test_unsold_items_are_live_and_without_a_sale_in_the_window(ctx):
     live = {i for (i,) in ctx.con.execute(
         "select adjusted_item from dim_items where is_live and category_group_level_1 = 'drink' "
