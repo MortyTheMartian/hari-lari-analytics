@@ -850,7 +850,7 @@ registry, the calendar, and the run (with its manifest) and the data-check repor
 one. They are `notes` (where the data comes from, extraction errors and warnings from the run
 manifest, data-check warnings) and `lines_export` (the cleaned lines with the columns of the
 Excel export, never the line note), the lists `to_do` (the cash of the day, what to reorder and to
-recount), `look_ahead` (the calendar events and stock of the next `days`) and `unsold_items` (live
+recount), `look_ahead` (the calendar events of the next `days`, what to reorder and the stock at zero or below to check) and `unsold_items` (live
 items without a sale in the `window`), and `google_rating` (the latest rating in the window against
 the one before it).
 

@@ -3393,7 +3393,7 @@
     {
       "id": "look_ahead",
       "title": "Look ahead",
-      "description": "The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and what to reorder for them.",
+      "description": "The holidays, closures and promotions of the next seven days (config/calendar_events.csv) and what to reorder for them, and the items with a stock of zero or below in Moka, to recount and reorder if needed.",
       "hint": null,
       "note": null,
       "params": {},
